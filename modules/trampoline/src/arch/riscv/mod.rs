@@ -24,6 +24,7 @@ pub fn init_interrupt() {
 }
 
 #[unsafe(naked)]
+#[no_mangle]
 #[link_section = ".text"]
 // #[repr(align(4))]
 #[rustc_align(4)]
