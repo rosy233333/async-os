@@ -32,7 +32,7 @@
 - 先把 vsched2 的接口/ABI 契约定稿（`os-contract.md`），再排 OS 适配；避免 OS 跟着未定接口反复改。
 - OS 适配按 O0→O1→O2/O4/O6→O3/O5 的顺序推进；O5（用户态调度器）单独评审，不与内核 trap 改动混在一个切片。
 - OS 测试与 vsched2 B4 分开：B4 只做库内契约/场景设计，真实 QEMU/trap/进程测试在 async-os 侧。
-- 本文是分析，不是计划；不写具体实施步骤。后续如进入计划阶段，应另立 OS 适配计划，不混入 `0003` 的 C 切片。
+- 本文是分析，不是计划；具体实施阶段见 [async-os 调度器适配计划](../../plans/0001-scheduler-adaptation/README.md)。该计划与 vsched2 0003 分开，不混入 vsched2 的 C 切片。
 
 ## 相关文档
 
