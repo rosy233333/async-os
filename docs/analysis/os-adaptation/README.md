@@ -1,0 +1,41 @@
+# async-os 适配分析
+
+> 本目录位于 async-os 仓，分析本仓为适配 vsched2 调度器重构需要修改的内容。**OS 侧改动**与 **vsched2 侧接口/契约**分开：前者在本目录，后者见 [调度器侧 OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md)。未来计划也应分成 OS 适配工作流与 vsched2 C 切片两个工作流。
+
+## 基线
+
+- 仓库：`/home/rosy/桌面/async-os`
+- commit：`40ba018`
+- worktree：干净；无 tag
+- 构建：`SMP=4 CPU_NUM=4 make run`，默认 `A=apps/coroutine_test`
+
+## 文档
+
+| 文档 | 回答什么 | 状态 |
+|---|---|---|
+| [current-state.md](current-state.md) | async-os 的接入链、Task/TrapInfo/Context 现状、现有测试与构建现状 | draft |
+| [required-changes.md](required-changes.md) | OS 侧 O0–O7 改动、文件/依赖/验证、不能由 OS 单独完成的部分 | draft |
+| [test-plan.md](test-plan.md) | OS 侧 T0–T6 测试、构建矩阵、测试入口缺口 | draft |
+| [vsched2 侧 OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) | vsched2 侧的 vtable/ABI/接口/验证义务；与 OS 改动分开 | draft |
+
+## 结论摘要
+
+1. **内核侧有旧版适配，接口已过期**：`modules/trampoline/src/vsched2` 直接实现旧 `Task`/`TrapInfo`/`Context`；`Blocking`/`is_coroutine`/通用 `restore_context`/无参 `poll` 与目标接口不一致。
+2. **用户态调度器没有接上**：`vdso/src/vsched2.rs` 为空；`ContextImpl::into_kernel` 在 kernel panic；`into_user` 仍直接进 `raw_run_task`；用户进程仍用 `user-lib`/TAIC。这是最大的适配缺口。
+3. **K 不存在**：trap 入口把所有 trap 保存到 `current_task`；没有 per-CPU K、`current_shadow_task` 或用户态发生的内核态 trap 区分。
+4. **idle 不存在**：没有 `register_idle_task`、per-CPU idle、WFI 循环或无任务选择路径。
+5. **接收队列/IPC 未接入**：`wakeup_task` 直接 `push_task`；`executor` 用 `push_task_into_process`；没有 VVAR 接收队列/优先级/跨进程新接口。
+6. **测试不可复现**：关键 vDSO 调度测试只有旧二进制，源码/runner 缺失；现有 app 主要覆盖协程/线程/网络，不覆盖新 K/idle/接收队列/用户调度器。
+
+## 建议
+
+- 先把 vsched2 的接口/ABI 契约定稿（`os-contract.md`），再排 OS 适配；避免 OS 跟着未定接口反复改。
+- OS 适配按 O0→O1→O2/O4/O6→O3/O5 的顺序推进；O5（用户态调度器）单独评审，不与内核 trap 改动混在一个切片。
+- OS 测试与 vsched2 B4 分开：B4 只做库内契约/场景设计，真实 QEMU/trap/进程测试在 async-os 侧。
+- 本文是分析，不是计划；不写具体实施步骤。后续如进入计划阶段，应另立 OS 适配计划，不混入 `0003` 的 C 切片。
+
+## 相关文档
+
+- [调度器 B 阶段索引](../../../../vsched2/doc/analysis/scheduler-refactor/README.md)
+- [0003 计划](../../../../vsched2/doc/plans/0003-scheduler-refactor/README.md)
+- [问题台账](../../../../vsched2/doc/questions.md)
