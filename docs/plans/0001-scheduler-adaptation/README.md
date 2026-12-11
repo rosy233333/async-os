@@ -202,3 +202,11 @@ applies_to:
 - 实现不在当前阶段：O0 需要 vsched2 C1/C2 的代码和接口 tag，当前 vsched2 只有 C0 设计结论。
 - 现有分析文档（`current-state.md`/`required-changes.md`/`test-plan.md`）是初步材料，基线早于 vsched2 C0；与契约冲突处（如 `trap_entry` 参数、idle 入口）以 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 A 设计为准，B 阶段会重新产出。
 - 本计划保持 `draft`，不写 C 实现步骤。
+
+## 相关文档
+
+- [跨仓协作协议](sync-protocol.md)
+- [vsched2 协作协议（权威）](../../../../vsched2/doc/plans/0003-scheduler-refactor/sync-protocol.md)
+- [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md)
+- [async-os 适配分析](../../analysis/os-adaptation/README.md)
+- [A 设计索引](../../design/os-adaptation/README.md)
