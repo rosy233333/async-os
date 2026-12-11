@@ -10,7 +10,7 @@ applies_to:
 
 # async-os 现状与调度器接入点
 
-> 基线：`/home/rosy/桌面/async-os`，commit `40ba018`，worktree 干净，无 tag。本文只描述 OS 现状；vsched2 需要补的接口和验证见 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md)，OS 侧改动见 [required-changes.md](required-changes.md)。
+> 基线：`/home/rosy/桌面/async-os`，commit `b3bd9c2`（代码自 `40ba018` 起未变，之后只有文档提交），worktree 干净，无 tag。本文只描述 OS 现状；vsched2 需要补的接口和验证见 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md)，OS 侧改动见 [required-changes.md](required-changes.md)。
 
 ## 仓库与构建
 
@@ -42,7 +42,7 @@ async-os boot
 | `async-os/modules/trampoline/src/vsched2/mod.rs:341` | `Context::into_user` | 构造 `TrapFrame::init_user_context(raw_run_task, ustack)` 后 `user_return`，直接进 `run_task` |
 | `async-os/modules/trampoline/src/vsched2/mod.rs:366` | `Context::into_user_context` | 存在，供内核直接恢复用户线程 |
 | `async-os/modules/trampoline/src/vsched2/mod.rs:381` | `TrapInfo` | `from_task` 读 `taskctx::Task::trap_frame`；`handle` 用 `block_on`；`new_handler` 动态创建 `KERNEL_EXECUTOR` 任务 |
-| `async-os/modules/trampoline/src/vsched2/mod.rs:703` | `init_vsched2` | 注册旧 vtable；只创建 init stack/task，没有 per-CPU K、startup handler、idle 登记 |
+| `async-os/modules/trampoline/src/vsched2/mod.rs:703` | `init_vsched2` | 注册旧 vtable；只创建 init stack/task，没有 per-CPU K、handler、idle 登记 |
 | `async-os/modules/trampoline/src/arch/riscv/mod.rs:31` | trap vector/slow path | 所有 trap 都保存到 `current_task` 的 `StackCtx(CtxType::Interrupt)`，再 `raw_trap_entry(1/0, 0)` |
 | `async-os/modules/trampoline/src/arch/riscv/mod.rs:149` | 保存 trap | `current_task().set_stack_ctx(...)`；没有用户态发生的内核态 trap 与内核态 trap 的区分 |
 | `async-os/modules/trampoline/src/vsched2/task.rs:7` | 线程让权 | `TrapFrame::thread_ctx` → `raw_thread_entry`，依赖旧 `raw_thread_entry` ABI |

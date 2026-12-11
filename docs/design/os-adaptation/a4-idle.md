@@ -11,6 +11,8 @@ applies_to:
 # A4：idle
 
 > 目标设计，不是现状。idle 的归属、入口和选择规则以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md)、[同步、中断与 idle](../../../../vsched2/doc/design/concurrency-and-idle.md) 和 [C9 切片](../../../../vsched2/doc/plans/0003-scheduler-refactor/c0-slices.md) 为准。idle 入口的最终名称/ABI 仍是 Q-008。
+>
+> **依据**：vsched2 设计基线 `merge-18` / `5e50625`；其中 [Q-071](../../../../vsched2/doc/questions.md) 在该 commit 将 `TrapWaitQueue` 移出 `Scheduler`，Q-063/Q-069 确定 idle 由 OS 创建/登记、只在内核设置。
 
 ## 问题/目标/非目标
 

@@ -30,7 +30,7 @@ applies_to:
 
 | 项 | 取值 | 说明 |
 |---|---|---|
-| async-os 基线 | `a44a2ec` | 本计划开始时的 commit；分析文档的 `40ba018` 基线更早 |
+| async-os 基线 | `b3bd9c2` | 当前文档基线；代码自 `40ba018` 起未变 |
 | vsched2 设计基线 | `merge-18` / `5e50625` | `os-contract.md` 与 `design/` 在该 commit 的结论是权威来源 |
 | vsched2 实现状态 | C0 已关闭，C1+ 未开始 | 不能据当前代码判断目标接口；O0 必须等 C1/C2 代码与接口 tag |
 | 接口契约版本 | 未冻结 | 每个 C 切片合入后打接口 tag；OS 只引用 tag/commit，不跟 `main` 浮动 |
@@ -72,7 +72,7 @@ applies_to:
 | [A4：idle](../../design/os-adaptation/a4-idle.md) | idle 创建/登记/选择/中断 | draft（Q-008） |
 | [问题台账](../../questions.md) | 未决/有倾向的问题 | — |
 | [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) | vsched2 侧的接口/ABI 义务（唯一来源） | draft |
-| [async-os 现状分析](../../analysis/os-adaptation/current-state.md) | 旧实现与接入点（基线 `40ba018`） | draft |
+| [async-os 现状分析](../../analysis/os-adaptation/current-state.md) | 旧实现与接入点（基线 `b3bd9c2`） | draft |
 | [vsched2 0003 计划](../../../../vsched2/doc/plans/0003-scheduler-refactor/README.md) | 调度器侧 C1–C10 | active |
 
 ## 阶段 A：设计收束
@@ -134,7 +134,7 @@ applies_to:
 | O0 重新生成 vDSO 绑定 | A1 | vsched2 C1/C2 代码 + 接口 tag |
 | O1 Task/状态/action/IRQ | A2 | O0 |
 | O2 trap 入口与 per-CPU K | A3 | O0、O1 |
-| O3 startup handler/子服务任务 | A3 | O2 |
+| O3 handler/子服务任务 | A3 | O2 |
 | O4 idle 登记与选择 | A4 | O0、O1 |
 | O5 用户态调度器与 Context | A5 | O0、O1、O2 |
 | O6 接收队列/IPC/生命周期 | A6 | O0、O1、O5 |

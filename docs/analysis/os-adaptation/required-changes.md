@@ -12,7 +12,7 @@ applies_to:
 
 > 本文只列 **OS 仓**要改的内容；调度器仓的接口/ABI 义务见 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md)。两项工作分开评审、分计划；本文不预设 vsched2 的 C 切片顺序。
 
-> **基线提醒**：本文是阶段 A 之前的初步分析（基线 `40ba018`）。其中 `trap_entry` 需要新增 `from_user` 参数、idle 由 OS 自己实现 `wfi` 循环等表述已与 vsched2 C0 后的契约不一致；以 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 [A3/A4 设计索引](../../design/os-adaptation/README.md) 为准，B 阶段会重新产出差异表。
+> **基线提醒**：本文是阶段 A 之前的初步分析（基线 `b3bd9c2`，代码自 `40ba018` 起未变）。其中 `trap_entry` 需要新增 `from_user` 参数、idle 由 OS 自己实现 `wfi` 循环等表述已与 vsched2 C0 后的契约不一致；以 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 [A3/A4 设计索引](../../design/os-adaptation/README.md) 为准，B 阶段会重新产出差异表。
 
 ## 分组的依赖关系
 
@@ -20,7 +20,7 @@ applies_to:
 O0 重新生成 vDSO 绑定
  ├─> O1 Task/状态/action 适配
  │     ├─> O2 trap 入口与 K
- │     │     └─> O3 startup handler / 子服务任务
+ │     │     └─> O3 handler / 子服务任务
  │     └─> O5 用户态调度器接入
  ├─> O4 idle 登记与选择
  ├─> O6 接收队列 / IPC
@@ -66,15 +66,15 @@ O0 必须先做，否则旧 wrapper 的函数偏移和 vtable 参数会与新 vs
 | 验证 | 用户态系统调用/缺页：K 保存、handler、`run_shadow_task` 恢复；内核态异常：当前内核任务；用户态中断：仍未实现；K 的 pid/地址空间正确 |
 | 依赖 | O0、O1 |
 
-## O3：startup handler 与子服务任务
+## O3：handler 与子服务任务
 
 | 项 | 内容 |
 |---|---|
 | 文件 | `modules/trampoline/src/vsched2/mod.rs`、`modules/trampoline/src/init_api.rs`、`modules/executor/src/*` |
-| 现状 | `TrapInfo::new_handler` 动态 `KERNEL_EXECUTOR.new_ktask`；`TrapInfo::handle` 用 `block_on(vsched2_trap_handle)`，会阻塞；没有 boot 时每 CPU 一个 startup handler 的固定池 |
-| 目标 | 启动阶段每 CPU 创建一个 startup handler（固定队列 cpuid，不阻塞，循环取 TrapInfo）；耗时/阻塞/跨 vspace 由 `handle` 创建子服务任务；子服务任务只处理一条 TrapInfo，不访问 `TrapWaitQueue`，可以阻塞/切 vspace |
-| 子项 | 1. `init_vsched2` 为每个 CPU 创建 startup handler；2. `TrapInfo::handle` 不 `block_on`，改为 inline 或 spawn 子服务任务；3. 子服务任务持有 TrapFrame/TrapInfo 的拷贝或所有权；4. handler/任务的 CPU 亲和性（`TaskInner.cpu_set`） |
-| 理由 | 目标 I-02/I-13：startup handler 不阻塞；阻塞/跨 vspace 必须移出 handler，否则 trap 队列会卡住 |
+| 现状 | `TrapInfo::new_handler` 动态 `KERNEL_EXECUTOR.new_ktask`；`TrapInfo::handle` 用 `block_on(vsched2_trap_handle)`，会阻塞；没有 boot 时每 CPU 一个 handler 的固定池 |
+| 目标 | 启动阶段每 CPU 创建一个 handler（固定队列 cpuid，不阻塞，循环取 TrapInfo）；耗时/阻塞/跨 vspace 由 `handle` 创建子服务任务；子服务任务只处理一条 TrapInfo，不访问 `TrapWaitQueue`，可阻塞/中断，从创建起属于目标 vspace，不在任务内切换 vspace，可以在一个 vspace 中创建属于另一个 vspace 的子服务任务 |
+| 子项 | 1. `init_vsched2` 为每个 CPU 创建 handler；2. `TrapInfo::handle` 不 `block_on`，改为 inline 或 spawn 子服务任务；3. 子服务任务持有 TrapFrame/TrapInfo 的拷贝或所有权；4. handler/任务的 CPU 亲和性（`TaskInner.cpu_set`） |
+| 理由 | 目标 I-02/I-13：handler 不阻塞；阻塞/跨 vspace 必须移出 handler，否则 trap 队列会卡住 |
 | 验证 | 简单系统调用 inline；缺页/阻塞在子服务任务；跨 vspace trap 由目标 vspace 子服务任务处理；handler 数量 = CPU 数 |
 | 依赖 | O2 |
 

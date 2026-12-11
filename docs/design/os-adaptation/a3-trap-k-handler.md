@@ -13,6 +13,8 @@ applies_to:
 # A3：trap 入口、K 与 handler
 
 > 目标设计，不是现状。trap 入口参数、K 的取得、handler 登记和子服务任务语义以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 [trap 设计](../../../../vsched2/doc/design/trap.md) 为准。本文只决定 OS 侧实现和需要 vsched2 补齐的接口；A3 仍有 P0 待确认项（Q-001/Q-002/Q-007/Q-010），未达到 `decided`。
+>
+> **依据**：vsched2 设计基线 `merge-18` / `5e50625`；其中 [Q-071](../../../../vsched2/doc/questions.md) 在该 commit 将 `TrapWaitQueue` 移出 `Scheduler`，因此本文按 per-CPU 内核私有队列描述 handler，不按 `Scheduler` 成员描述。
 
 ## 问题/目标/非目标
 
