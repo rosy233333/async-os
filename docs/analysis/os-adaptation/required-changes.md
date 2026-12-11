@@ -12,6 +12,8 @@ applies_to:
 
 > 本文只列 **OS 仓**要改的内容；调度器仓的接口/ABI 义务见 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md)。两项工作分开评审、分计划；本文不预设 vsched2 的 C 切片顺序。
 
+> **基线提醒**：本文是阶段 A 之前的初步分析（基线 `40ba018`）。其中 `trap_entry` 需要新增 `from_user` 参数、idle 由 OS 自己实现 `wfi` 循环等表述已与 vsched2 C0 后的契约不一致；以 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 [A3/A4 设计索引](../../design/os-adaptation/README.md) 为准，B 阶段会重新产出差异表。
+
 ## 分组的依赖关系
 
 ```text

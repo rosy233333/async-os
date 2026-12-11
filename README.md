@@ -16,4 +16,5 @@
 与修改计划相关的文档列表：
 
 - [调度器适配计划](docs/plans/0001-scheduler-adaptation/README.md)
+- [调度器适配设计](docs/design/os-adaptation/README.md)
 - [async-os 适配分析](docs/analysis/os-adaptation/README.md)

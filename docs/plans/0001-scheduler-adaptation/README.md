@@ -6,9 +6,11 @@ applies_to:
   - modules/task_api
   - modules/executor
   - vdso
+  - vdso_output
   - apps
   - user_apps
   - testcases
+  - scripts
 ---
 
 # async-os 调度器适配计划
@@ -17,189 +19,181 @@ applies_to:
 
 ## 背景与目标
 
-- vsched2 正在从旧事件源/D-001 方案重构为影子任务 K、接收队列、idle 和拆分上下文恢复接口。
-- async-os 当前有旧版 vDSO 适配：`modules/trampoline/src/vsched2` 实现旧 `Task`/`TrapInfo`/`Context`；`Blocking`/`is_coroutine`/通用 `restore_context`/无参 `poll` 与目标不一致。
+- vsched2 已完成阶段 A/B 并关闭 C0：设计文档为 `decided`，C1–C10 实施切片已评审；**C1+ 的代码尚未开始**，仓内代码仍是旧接口。OS 设计以 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 为准，不能以当前 vsched2 代码为准。
+- async-os 现有旧版 vDSO 适配：`modules/trampoline/src/vsched2` 实现旧 `Task`/`TrapInfo`/`Context`；`Blocking`/`is_coroutine`/通用 `restore_context`/无参 `poll` 与目标不一致。
 - 用户态调度器尚未接入：`vdso/src/vsched2.rs` 为空；`ContextImpl::into_kernel` 在 kernel panic；`into_user` 仍直接 `raw_run_task`。
-- K、idle、接收队列尚未接入；关键测试只有旧二进制。
-- **目标**：先收束 async-os 适配设计，再对照旧实现做差异分析，最后由差异生成实施切片。
-- **非目标**：本文不写具体实施步骤；不重复 vsched2 的设计论证；不把 vsched2 的 C 切片混入本计划；不在计划阶段改代码。
+- K、idle、接收队列尚未接入；关键测试只有旧二进制，`scripts/test/app_test.sh` 缺失。
+- **目标**：先收束 OS 适配设计（阶段 A），再对照现有代码做差异分析（阶段 B），最后由差异生成实施切片（阶段 C）。
+- **非目标**：本文不在计划阶段改代码；不重复 vsched2 的设计论证；不把 vsched2 的 C 切片混入本计划；不在 A/B 完成前写 C 实现步骤。
 
-## 计划制定方式
+## 前置假设与同步基线
 
-```text
-阶段 A：设计收束
-  → 阶段 B：新设计与旧实现的差异分析
-  → 阶段 C：按差异生成实施切片
-```
+| 项 | 取值 | 说明 |
+|---|---|---|
+| async-os 基线 | `a44a2ec` | 本计划开始时的 commit；分析文档的 `40ba018` 基线更早 |
+| vsched2 设计基线 | `merge-18` / `5e50625` | `os-contract.md` 与 `design/` 在该 commit 的结论是权威来源 |
+| vsched2 实现状态 | C0 已关闭，C1+ 未开始 | 不能据当前代码判断目标接口；O0 必须等 C1/C2 代码与接口 tag |
+| 接口契约版本 | 未冻结 | 每个 C 切片合入后打接口 tag；OS 只引用 tag/commit，不跟 `main` 浮动 |
+| 架构 | riscv64 | x86_64 本轮不评估 |
+| 用户态中断 | `privilege == 1` 未实现 | 不设计、不测试 |
+| 异步系统调用 | 不实现 | 不引入第二条 trap 队列 |
 
-- **A** 只做 OS 适配设计和接口约定，不写实施步骤。
-- **B** 把目标接口映射到 async-os 现有代码，产出 OS 侧接口/ABI 表和改动清单。
-- **C** 根据 B 的依赖和可验证边界切片，不预先规定“先改 Task、再 trap、再 idle”的固定顺序。
-- 在 A/B 完成前，本计划保持 `draft`，不写占位步骤。
+计划在这些条件下成立；出现下列变化时先改本计划再继续：
+
+1. vsched2 修改 `Task`/`Context`/`TrapInfo`/`Irq`/初始化/接收队列契约：更新基线 commit，重做受影响的 A 设计与 B 差异。
+2. vsched2 拆分或合并 C 切片：更新“同步点”表，不保留旧切片编号。
+3. OS 发现契约无法实现或需要 OS 侧额外接口：先在 vsched2 侧关闭问题并出新契约，不在 OS 单方面绕过。
+4. 生成工具链（`nightly-2026-05-26`）或 `vdso_crate_template` 变化：更新 A1 的生成与验证方式。
+
+## 方案概述
+
+- **两个工作流**：vsched2 的 C1–C10 与 async-os 的 O0–O7 分开提交、分开评审；本计划只排 O 侧。
+- **A → B → C**：A 只做 OS 适配设计（每项一篇 design 文档）；B 把目标映射到现有代码，产出接口/ABI 表与改动清单；C 由 B 的依赖生成切片，不预设固定顺序。
+- **A 的设计文档位置**：`docs/design/os-adaptation/`；计划只保留摘要和链接，不复制设计正文。
+- **B 的证据位置**：`docs/analysis/os-adaptation/`。现有三篇分析是初步材料，B1–B4 要按本计划重新产出。
+
+关键设计结论（详见 A1/A2）：
+
+1. 生成物 `vdso_output` 是构建产物，不是源码；必须从 pin 的 vsched2 commit 重新生成，不能手改偏移。
+2. 内核 `Task` 实现只服务内核任务、影子任务 K 和 idle；用户任务由用户态 vtable 实现，内核不通过内核 vtable 恢复用户任务。
+3. OS 内部状态收束为目标四态 `Ready/Running/Blocked/Exited`，阻塞意图由 `SchedAction` 表达；删除 `Blocking`/`Waked` 和 `match_set_state`。
+4. `trap_entry` 不新增 `from_user` 参数：先读更新前的 `IN_KERNEL` 再分支；K 通过 `current_shadow_task()` 获取。
+5. handler 由 OS 每 CPU 创建并 `register_trap_handler` 登记；idle 由 OS 用调度模块提供的 idle 入口创建并 `register_idle_task` 登记。
+6. 接收队列在 VVAR 中按 pid 索引，容量默认 16；跨进程唤醒只写接收队列，不直接推目标就绪队列。
+
+## 相关文档
+
+| 文档 | 回答什么 | 状态 |
+|---|---|---|
+| [设计索引](../../design/os-adaptation/README.md) | A1–A7 设计文档入口与状态 | draft |
+| [A1：vDSO 生成与 vtable ABI](../../design/os-adaptation/a1-vdso-abi.md) | 生成物、两套 vtable、入口与 VVAR | draft |
+| [A2：Task、状态与 action](../../design/os-adaptation/a2-task-state-action.md) | 四态/action、状态锁、上下文类型、priority | draft |
+| [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) | vsched2 侧的接口/ABI 义务（唯一来源） | draft |
+| [async-os 现状分析](../../analysis/os-adaptation/current-state.md) | 旧实现与接入点（基线 `40ba018`） | draft |
+| [vsched2 0003 计划](../../../../vsched2/doc/plans/0003-scheduler-refactor/README.md) | 调度器侧 C1–C10 | active |
 
 ## 阶段 A：设计收束
 
-### A1：vDSO 生成与 vtable ABI
+### A 步骤表
 
-- 明确 `vdso/build.rs`、`vdso_output/libvsched2`、`VdsoVTable` 的生成/更新方式。
-- 明确内核态/用户态两套 vtable 的初始化时机和初始化者。
-- 明确 `raw_trap_entry`、`raw_thread_entry`、`raw_run_task`、`raw_kschedule`、`raw_uschedule` 的入口约定。
-- 明确 VVAR 大小、接收队列布局和映射上限。
-- 产出：OS 侧 vDSO/ABI 设计；接口变更表。
+| 步骤 | 要决定什么 | 产出 | 完成标准 | 依赖 | 状态 |
+|---|---|---|---|---|---|
+| A1 | vDSO 生成、两套 vtable、入口 ABI、VVAR 映射 | [a1-vdso-abi.md](../../design/os-adaptation/a1-vdso-abi.md) | 生成链可复现；初始化点/入口/映射有唯一约定 | — | draft |
+| A2 | Task 四态/action、状态锁、上下文类型、priority | [a2-task-state-action.md](../../design/os-adaptation/a2-task-state-action.md) | 旧→新→理由完整；内核/K/idle 的判定明确 | A1 | draft |
+| A3 | trap 入口、per-CPU K、handler/子服务任务 | `a3-trap-k-handler.md` | 入口参数、K 所有权、handler 创建/登记、生命周期明确 | A1、A2 | 未开始 |
+| A4 | idle 创建、登记、选择与 trap | `a4-idle.md` | 只在内核设置；入口/栈/状态/中断约定明确 | A1、A2 | 未开始 |
+| A5 | 用户态调度器、用户 vtable、`into_user`/`into_kernel` | `a5-user-scheduler-context.md` | 每进程一个用户 Scheduler；不替内核选进程 | A1、A2、A3 | 未开始 |
+| A6 | VVAR 接收队列、跨进程唤醒、进程生命周期 | `a6-receive-queue-ipc.md` | 布局/容量/失败语义/优先级/清理明确 | A1、A2、A5 | 未开始 |
+| A7 | 测试分层、构建入口、旧测试处置 | `a7-test-build.md` | 每条设计有可执行验证；旧二进制有处置结论 | A1–A6 | 未开始 |
 
-### A2：Task、状态与 action
+### 各项约束摘要
 
-- 目标 `Task` 接口：`context_type`、`restore_thread_context`/`restore_trap_context`、`set_action`、`state_lock_*`、`set_wake_data`、`set/get_irq_state`、`poll(cx)`。
-- 明确 OS 内部 `TaskState`（`Blocking`/`Waked`）与目标 `Ready/Running/Blocked/Exited` + `SchedAction` 的映射。
-- 明确 `is_kernel` 对用户任务、K、idle 的判定。
-- 明确 `priority` 的来源和更新时机。
-- 产出：Task 适配设计、状态/action 映射、旧→新接口表。
-
-### A3：trap 入口、K 与 handler
-
-- 明确用户态发生的内核态 trap 与内核态 trap 的区分方式；`trap_entry` 的参数/ABI 需要定稿。
-- 明确 per-CPU K 的创建/存储、`current_shadow_task`、K 的 pid/地址空间和恢复方式。
-- 明确 startup handler 每 CPU 一个、不阻塞、固定队列 cpuid；耗时/阻塞/跨 vspace 创建子服务任务。
-- 明确 `TrapInfo::from_task` 对 K 和内核任务不特殊；`TrapInfo::handle` 不阻塞。
-- 明确 `privilege == 1` 的用户态中断保持未实现。
-- 产出：trap/K 设计、handler/子服务任务生命周期、OS 侧接口表。
-
-### A4：idle
-
-- 明确 OS 创建 pid=0、循环 `wfi`、独立内核栈的 per-CPU idle Task，通过 `register_idle_task(cpu_id, task)` 登记。
-- 明确 idle 只在内核设置（Q-069），不进就绪/阻塞队列、不贡献优先级。
-- 明确无任务选择、K Ready 优先、idle 被中断时上下文保存在自身 TCB、`trap_entry` 的 K/idle 例外。
-- 产出：idle 设计、初始化/栈/时钟唤醒约定。
-
-### A5：用户态调度器与 Context
-
-- 明确每进程一个用户 Scheduler，以及用户态 vtable 的初始化。
-- 明确 `Context::into_user` 进入 `uschedule` 第 1 步；`into_kernel` 进入 `trap_entry` 参数 2；删除 `into_user_context`。
-- 明确用户任务被 trap 时保存到 K；用户调度器不替内核选进程。
-- 明确用户态 `Task`/`Stack`/`TrapInfo`/`SMP`/`IRQ` 实现边界；当前 `ContextImpl::into_kernel` 的 panic 必须消除。
-- 产出：用户调度器接入设计、vtable/入口约定、与现有 `user-lib`/TAIC 的关系。
-
-### A6：接收队列、IPC 与进程生命周期
-
-- 明确 VVAR `RECEIVE_QUEUES` 按 pid 索引、容量默认 16、满时返回失败。
-- 明确同进程 `wake`/`wake_task` 只处理同进程用户任务/内核任务；跨进程使用新接口。
-- 明确接收方 `uschedule` 第 1 步搬运、`set_wake_data(u64)` 写 TCB、优先级更新/重置。
-- 明确 `process_init`/`process_drop` 与接收队列生命周期。
-- 产出：接收队列/IPC 的 OS 侧设计、接口表。
-
-### A7：测试与构建入口
-
-- 明确 QEMU/test runner、`SMP`/`CPU_NUM`、feature 组合。
-- 明确现有 app/用户 app/testcases 中哪些保留、更新或删除。
-- 明确新增测例的层级（编译/内核/用户/多核/IPC）。
-- 产出：OS 测试计划；测试入口清单。
+- **A3**：trap 入口先读更新前的 `IN_KERNEL`，不新增 `from_user` 参数；用户态发生的内核态 trap 保存到 K，内核态 trap 保存到当前内核任务；`TrapInfo::handle` 不得阻塞，耗时/阻塞/跨 vspace 创建子服务任务；`new_handler` 删除，改为 `register_trap_handler(cpu_id, task) -> bool`。
+- **A4**：idle 任务**只在内核设置**（每 CPU 一个，pid=0，独立内核栈）；OS 使用调度模块提供的 idle 入口创建任务（入口包含 `wfi`），再 `register_idle_task`；idle 不进就绪/阻塞队列、不贡献优先级；用户调度器空时 `into_kernel`，由内核选 idle。
+- **A5**：`into_user` 签名不变但语义改为进入 `uschedule` 第 1 步；`into_user_context` 删除，K 用 `restore_trap_context`；用户 vtable 在用户进程内初始化，不能调用内核实现；用户调度器只选本进程任务。
+- **A6**：VVAR 中独立 `RECEIVE_QUEUES` 按 pid 索引，容量默认 16，满时插入返回失败；同进程 `wake`/`wake_task` 签名不变但只处理同进程用户任务/内核任务；跨进程使用新接收队列接口；`process_drop` 前队列无残留。
+- **A7**：测试分层至少覆盖编译/vtable、内核 Task、trap/K、idle、用户调度器、接收队列、多核；旧二进制测试要么补源码，要么明确删除；`SMP` 与 `CPU_NUM` 必须成对。
 
 ### A 的完成门槛
 
-- A1–A7 的 OS 适配设计达到 `decided`，或明确标为不在本次范围；
+- A1–A7 达到 `decided`，或明确标为不在本次范围并写原因；
 - 没有 P0/P1 问题阻塞 OS 适配设计；
-- 每个需要改 OS 接口/ABI 的设计项有明确的旧→新→理由；
-- 能从设计文档列出“目标 vs 现状”的待分析清单；
-- 与 vsched2 的接口契约版本（如 `sched-api-v0`）一致。
+- 每个接口/ABI 变更有明确的旧→新→理由；
+- 能列出“目标 vs 现状”的待分析清单，供 B1 使用；
+- 与 vsched2 的接口契约 tag/commit 一致。
 
 ## 阶段 B：差异分析
 
-### B1：路径映射
+### B 步骤表
 
-- 把 OS 适配目标映射到 `modules/trampoline`、`modules/taskctx`、`modules/task_api`、`modules/executor`、`vdso`、`apps`、`user_apps`。
-- 对每个入口/出口记录：当前实现、目标、差异、受影响 OS 模块。
-
-### B2：接口/ABI 变更表
-
-产出 OS 侧旧 → 新 → 理由 → 受影响模块的表，至少覆盖：
-
-- `Task`/`TaskState`/`SchedAction`；
-- `TrapInfo`/startup handler/子服务任务；
-- `Context`/`into_user`/`into_kernel`/`into_user_context`；
-- `Irq`/IRQ state；
-- K、idle、接收队列；
-- vDSO vtable/符号/入口。
-
-### B3：改动清单与依赖
-
-- 缺失、多余、顺序不一致的代码点；
-- 哪些改动必须先做，哪些可以并行；
-- 哪些改动可以独立编译/验证；
-- 哪些改动会改变 OS 外部接口/ABI，需要单独评审；
-- 与 vsched2 接口 tag/commit 的对应关系。
-
-### B4：验证方案
-
-- 每个差异对应的 OS 场景/测试；
-- 不能自动测试的部分，写清 QEMU/断点/走查；
-- 构建矩阵、`SMP`/`CPU_NUM`、feature 和外部测试；
-- 与 vsched2 B4 的分工。
+| 步骤 | 产出 | 内容 | 完成标准 | 依赖 |
+|---|---|---|---|---|
+| B1 | `b1-path-mapping.md` | 把 A 的目标映射到 `modules/trampoline`、`taskctx`、`task_api`、`executor`、`vdso`、`apps`、`user_apps`，逐入口记录当前/目标/差异/代码锚点 | 每个入口有文件:行锚点 | A1–A7 |
+| B2 | `b2-interface-changes.md` | OS 侧旧→新→理由→受影响模块；至少覆盖 Task/TaskState/SchedAction、TrapInfo/handler、Context、Irq、K/idle、接收队列、vDSO/vtable | 可逐项评审，无“待确认”遗漏 | B1 |
+| B3 | `b3-change-inventory.md` | 缺失/多余/顺序不一致的代码点；依赖图；可独立编译/验证的边界；需单独评审的外部接口 | 能按依赖分组 | B2 |
+| B4 | `b4-validation.md` | 每个差异的 OS 场景/测试；不能自动化的 QEMU/断点/走查；构建矩阵；与 vsched2 B4 分工 | 每条改动有验证方式 | B3 |
 
 ### B 的完成门槛
 
 - 每个 OS 适配差异有代码锚点；
-- 接口/ABI 变更表可评审；
+- 接口/ABI 变更表可评审，且与 A 的 design 一致；
 - 能按依赖把改动分组，并说明每组如何验证；
 - 明确哪些测试属于 OS 仓、哪些属于 vsched2 仓。
 
 ## 阶段 C：实施切片
 
-阶段 C 的步骤由 B 的改动清单和依赖生成，当前不预设固定步骤名。
-
-每个切片至少包含：
-
-- 目标与不涉及范围；
-- 接口/ABI 影响（旧→新→理由）；
-- 前置依赖（含 vsched2 接口版本）；
-- 文档更新；
-- 测试/验证；
-- 完成标准；
-- 回滚或降级方式。
+阶段 C 的步骤由 B 的改动清单和依赖生成，当前不预设实现步骤。C 的入口是 C0：写 `c0-slices.md` 并评审，评审通过后本计划才可从 `draft` 改为 `active`。
 
 候选切片只用于说明粒度，不是承诺顺序：
 
-- vDSO/vtable 重新生成；
-- Task/状态/action；
-- trap 入口与 K；
-- startup handler/子服务任务；
-- idle；
-- 接收队列/IPC；
-- 用户态调度器与 Context；
-- 测试入口收尾。
+| 候选 | 覆盖 | 前置 |
+|---|---|---|
+| O0 重新生成 vDSO 绑定 | A1 | vsched2 C1/C2 代码 + 接口 tag |
+| O1 Task/状态/action/IRQ | A2 | O0 |
+| O2 trap 入口与 per-CPU K | A3 | O0、O1 |
+| O3 startup handler/子服务任务 | A3 | O2 |
+| O4 idle 登记与选择 | A4 | O0、O1 |
+| O5 用户态调度器与 Context | A5 | O0、O1、O2 |
+| O6 接收队列/IPC/生命周期 | A6 | O0、O1、O5 |
+| O7 测试与构建入口收尾 | A7 | O0–O6 |
 
-## 与 vsched2 计划的同步
+每个切片至少包含：目标与不涉及范围；接口/ABI 影响（旧→新→理由）；前置依赖（含 vsched2 接口版本）；文档更新；测试/验证；完成标准；回滚或降级方式。
 
-本计划与 vsched2 的 0003 计划分开，但通过共享契约和同步点协作。契约唯一来源见 vsched2 的 [os-contract](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md)。
+## 与 vsched2 的同步
+
+契约唯一来源是 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md)。下表的 vsched2 列是**设计切片**，不是当前代码状态。
 
 | 同步点 | vsched2 侧 | async-os 侧 | 通过标准 |
 |---|---|---|---|
-| S0 契约/骨架 | 接口/ABI v0 定稿；vDSO/vtable 可生成 | O0 重新生成 wrapper；O1 Task/状态/IRQ 骨架 | OS 编译并启动到第一个任务 |
-| S1 内核任务路径 | Task/IRQ/action/事件源基线 | O1 完成；协程/线程适配 | `coroutine_test`/`thread_test` 通过 |
-| S2 trap 与 K | K、trap 入口、startup handler | O2/O3 | 用户 trap/内核 trap/跨 vspace 通过 |
-| S3 idle | idle 选择、trap_entry K/idle 例外 | O4 | 无任务、时钟唤醒、K 优先通过 |
-| S4 接收队列/IPC | VVAR 接收队列、跨进程唤醒、优先级 | O6 | 同进程回归、跨进程、满队列、无在线任务通过 |
-| S5 用户调度器 | `into_user`→`uschedule`、用户 vtable、旧入口删除 | O5 | 用户 spawn/yield/block/trap、SMP 通过 |
-| S6 回归 | B4 全场景 | O7 全量 OS 测试 | 两边全量通过，打接口/适配版本 tag |
+| S0 契约/骨架 | C1（`Irq`）+ C2（`Task`/`TrapInfo` 基线）合入并打接口 tag | O0 重新生成 wrapper；O1 Task/状态/action 骨架 | OS 编译并启动到第一个任务；vtable 非空 |
+| S1 内核任务路径 | C2、C3 | O1 完成 | `coroutine_test`/`thread_test` 通过 |
+| S2 trap 与 K | C6（K/trap 入口）+ C7（handler） | O2/O3 | 用户 trap、内核 trap、跨 vspace 通过 |
+| S3 idle | C9 | O4 | 无任务、时钟唤醒、K 优先通过 |
+| S4 接收队列/IPC | C5 + C8（`uschedule` 搬运） | O6 | 同进程回归、跨进程、满队列、无在线任务通过 |
+| S5 用户调度器 | C8 | O5 | 用户 spawn/yield/block/trap、SMP 通过 |
+| S6 回归 | C10 | O7 全量 OS 测试 | 两边全量通过，打接口/适配版本 tag |
 
 同步规则：
 
-1. vsched2 打接口 tag（如 `sched-api-v0.2`），async-os 计划固定引用该 tag/commit，不跟 `main` 浮动。
+1. vsched2 每个同步点打接口 tag（如 `sched-api-v0.2`），async-os 计划固定引用该 tag/commit，不跟 `main` 浮动。
 2. 每个同步点至少完成“编译 + 一个垂直场景”，不要求全量测例；接口变更必须有一次真实 OS 验证。
-3. 同步点未通过，不进入下一个 OS/C 切片；接口变更要 bump 版本并重新同步。
+3. 同步点未通过，不进入下一个 OS 切片；接口变更要 bump 版本并重新同步。
 4. 两边分别提交、分别评审；不把 OS 代码混入 vsched2 的 C 切片。
+5. O0 不是一次性：C6–C9 改变 `Context`/`TrapInfo`/K/idle 入口时，OS 在对应同步点重新生成并校验 wrapper，不沿用旧生成物。
+
+## 接口变更摘要（设计级）
+
+详细表在 B2；这里只列会改变 OS 代码的接口，供 A 阶段评审。
+
+| 接口 | 旧 | 新 | 理由 | 设计 |
+|---|---|---|---|---|
+| `Task` 状态 | `Blocking`/`Waked` 暴露给调度器 | 只保留 `Ready/Running/Blocked/Exited`；阻塞意图用 `SchedAction` | 删除过渡态，把“检测通知+入队”放进同一临界区 | A2 |
+| `Task` 上下文 | `is_coroutine`、`restore_context`、无参 `poll` | `context_type`、`restore_thread_context`/`restore_trap_context`、`poll(cx)` | 用类型代替猜测；K 固定 `Trap` | A2 |
+| `Task` 同步 | 无 `set_action`/`state_lock_*` | 增加 `set_action`/`state_lock_acquire`/`state_lock_release` | 状态与 action 必须在同一临界区操作 | A2 |
+| `Task` 数据 | 无唤醒数据、IRQ 状态非 `usize` | `set_wake_data(u64)`；IRQ 状态 `usize` | 接收队列写 TCB；共享代码不依赖 `kernel_guard` | A2 |
+| `Context` | `into_user` 进 `run_task`；有 `into_user_context` | `into_user` 进 `uschedule` 第 1 步；删除 `into_user_context` | 内核不替用户调度器选任务；K 用 `restore_trap_context` | A5 |
+| `TrapInfo` | `new_handler` 动态创建；`handle` 可阻塞 | `register_trap_handler` 由 OS 登记；`handle` 不阻塞，耗时/阻塞/跨 vspace 建子服务任务 | handler 数量固定；避免 trap 队列卡住 | A3 |
+| K | 无接口 | `current_shadow_task() -> *mut ()` | OS trap 入口保存到 per-CPU K，不放入 VVAR | A3 |
+| 中断 | 共享代码直接用 `kernel_guard` | `Irq` interface；用户态 no-op、内核态架构实现 | 用户/内核需要不同实现 | A1/A3 |
+| idle | 无 `register_idle_task`，无 idle 入口 | OS 用调度模块 idle 入口创建并登记 per-CPU idle | 内核无任务时进入 WFI，不再自建等待上下文 | A4 |
+| 接收队列 | `wakeup_task` 直接 `push_task`；`push_task_into_process` | VVAR `RECEIVE_QUEUES` 按 pid；跨进程新接口；`push_task_into_process` 删除/限制 | 发送方不能直接改目标就绪队列 | A6 |
+| vDSO/vtable | 旧 wrapper 缺 `Irq`/`raw_uschedule`/`register_*` 等 | 从 pin 的 vsched2 重新生成；不手改偏移 | 新增/删除函数会移动所有偏移 | A1 |
+
+## 风险与验证
+
+| 风险 | 影响 | 缓解 |
+|---|---|---|
+| vsched2 C1+ 代码与文档漂移 | O0 生成出与契约不符的 wrapper | 每次生成记录 commit；对照 `interface.rs`/符号表；只引用接口 tag |
+| `vdso_output` 被 gitignore，干净检出无法解析 path 依赖 | 新环境无法构建 | O0 增加 bootstrap（A1 设计）；CI/文档固定命令 |
+| `SMP` 与 `CPU_NUM` 不成对 | vsched2 编译期数组大小与 OS CPU 数不一致 | 生成脚本显式要求 `CPU_NUM`；构建入口检查 |
+| 状态锁重入 | `state()` 在 `state_lock_acquire` 内被调用时死锁 | A2 规定持锁 CPU 标记与无重入获取规则；测试覆盖 |
+| 提前唤醒 | 丢失唤醒或重复入队 | A2 规定 Running→action、Blocked→Ready+push；S1 测试 |
+| K/用户任务混用内核 vtable | 用错恢复路径、覆盖用户状态 | A2/A3 明确内核 vtable 的适用范围；B1 检查调用点 |
+| 旧测试二进制误导 | 误以为新路径已覆盖 | A7 明确保留/删除；B4 重建测例 |
 
 ## 当前状态
 
-- 当前所在：阶段 A 之前的前置调研已完成；A/B 尚未正式收束。
-- 现有证据：[async-os 现状](../../analysis/os-adaptation/current-state.md)、[OS 侧改动清单](../../analysis/os-adaptation/required-changes.md)、[OS 测试计划](../../analysis/os-adaptation/test-plan.md)。
-- 这些文档是初步分析，不等同于阶段 A/B 完成；阶段 A 需要逐项把设计/接口定稿，阶段 B 需要按本文的 B1–B4 重新产出可评审表。
-- 当前没有 C 切片；不预设切片顺序，不写占位步骤。
-- 与 vsched2 的接口契约版本尚未冻结；在 S0 前不进入实现阶段。
-
-## 相关文档
-
-- [async-os 现状](../../analysis/os-adaptation/current-state.md)
-- [OS 侧改动清单](../../analysis/os-adaptation/required-changes.md)
-- [OS 测试计划](../../analysis/os-adaptation/test-plan.md)
-- [vsched2 侧 OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md)
-- [vsched2 0003 计划](../../../../vsched2/doc/plans/0003-scheduler-refactor/README.md)
+- 当前所在：阶段 A。A1、A2 已建立设计初稿（`draft`，待评审）；A3–A7 未开始；B/C 未开始。
+- 实现不在当前阶段：O0 需要 vsched2 C1/C2 的代码和接口 tag，当前 vsched2 只有 C0 设计结论。
+- 现有分析文档（`current-state.md`/`required-changes.md`/`test-plan.md`）是初步材料，基线早于 vsched2 C0；与契约冲突处（如 `trap_entry` 参数、idle 入口）以 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 A 设计为准，B 阶段会重新产出。
+- 本计划保持 `draft`，不写 C 实现步骤。

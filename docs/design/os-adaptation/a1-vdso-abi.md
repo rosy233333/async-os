@@ -1,0 +1,167 @@
+---
+status: draft
+applies_to:
+  - vdso/build.rs
+  - vdso/src/lib.rs
+  - vdso/src/vsched2.rs
+  - vdso_output
+  - modules/trampoline/src/vsched2
+  - modules/executor/src/loader.rs
+---
+
+# A1：vDSO 生成与 vtable ABI
+
+> 目标设计，不是现状。`Task`/`Context`/`TrapInfo`/`Irq` 的签名以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 为准；本文只决定 OS 侧如何生成、初始化、校验和映射。设计基线为 vsched2 `merge-18`/`5e50625`。
+
+## 问题/目标/非目标
+
+**问题**：async-os 通过 `vdso/build.rs` 从 vsched2 生成 `libvsched2.so` 和 `libvsched2` wrapper，wrapper 的 vtable 字段与函数偏移是生成的。目标接口新增/删除了方法，旧 wrapper 仍按旧参数个数和旧符号表工作；生成目录 `vdso_output` 又被 gitignore，干净检出和不同开发者机器上的生成物可能不一致。只要生成物与契约不一致，OS 可能编译通过但调用错误的函数指针。
+
+**目标**：
+
+- 固定生成的来源、工具链、`CPU_NUM` 和输出目录，使生成可复现、可校验；
+- 明确内核态/用户态两套 vtable 的初始化者、初始化时机和注册范围；
+- 明确 `raw_trap_entry`/`raw_thread_entry`/`raw_run_task`/`raw_kschedule`/`raw_uschedule` 的入口约定；
+- 明确 VVAR 大小、接收队列位置和映射上限的 OS 侧责任；
+- 给出 O0 的验证方法，使“重新生成”不是手工操作。
+
+**非目标**：
+
+- 不定义 trait 的方法签名和语义（vsched2 契约）；
+- 不实现 C 切片，不改 OS 代码；
+- 不决定用户运行时的组织方式（A5）和接收队列协议（A6）；
+- 不评估 x86_64。
+
+## 现状（代码锚点）
+
+| 位置 | 事实 |
+|---|---|
+| `vdso/build.rs:4-11` | 从 `../../vsched2` 生成，`out_dir="../vdso_output"`，工具链 `nightly-2026-05-26`，feature `vdso_only`；没有设置 `CPU_NUM` |
+| `.gitignore:8` | 整个 `vdso_output` 被忽略；干净检出没有 `libvsched2` 路径依赖 |
+| `vdso_output/libvsched2/Cargo.toml:6` | 生成结果写死了绝对路径 `/home/rosy/桌面/vsched2` |
+| `vdso_output/libvsched2/src/api.rs:6-32` | 旧 `VdsoVTable`：有 `trap_handler`/`push_task_into_process`，没有 `init_vtable_Irq`、`raw_uschedule`、`register_trap_handler`、`register_idle_task`、`current_shadow_task` |
+| `vdso_output/libvsched2/src/api.rs:25`、`497-506` | `init_vtable_Task` 仍按 14 个参数生成，包含旧 `match_set_state`/`is_coroutine`/`restore_context`，没有 `set_action`/`state_lock_*` |
+| `vdso_output/vdso_version.map` | 导出符号表没有 `raw_uschedule`，有旧 `trap_handler`/`push_task_into_process` |
+| `modules/trampoline/src/vsched2/mod.rs:703-719` | 内核初始化只注册 7 个 vtable，然后 `kernel_init_main`；没有 `Irq` |
+| `modules/trampoline/src/vsched2/mod.rs:721-729` | 次级核只创建 init stack/task 并 `kernel_init_secondary` |
+| `vdso/src/vsched2.rs:1` | 空文件，且 `vdso` crate 依赖 `axhal`/`axalloc`，是内核 crate，不能承担用户态初始化 |
+| `vdso/src/lib.rs:36-39`、`59`、`66-70` | 内核 include `.so`、`load_and_init`、把 vDSO 映射到进程；VVAR/VDSO 大小由 `size_of`/ELF 计算 |
+| `vdso/src/lib.rs:72-86` | `VVAR_PAGES`/`VVAR_SIZE` 由 `size_of::<VvarData>()` 推导，`VVAR` 放在 `.vvar` |
+| `vdso_output/libvsched2/src/loader.rs:102` | wrapper 侧 `VVAR_SIZE` 同样由 `size_of::<VvarData>()` 推导 |
+| `modules/executor/src/loader.rs:105-107` | 用户进程的 auxv 写入 `AT_SYSINFO_EHDR = vdso_base`，可作为用户侧取得 vDSO 基址的来源 |
+| `modules/executor/src/executor.rs:453` | 内核在进程创建时调用 `process_init`，传入地址空间 |
+
+结论：生成物与当前 vsched2 `interface.rs` 已经不一致（当前 vsched2 有 `set_action`/`state_lock_*`/`poll(cx)`，生成物没有）；O0 不是“重跑一次构建”，而是必须先有 vsched2 C1/C2 的目标代码，再生成并校验。`Context`/`TrapInfo`/K/idle 的入口还会被 C6–C9 改变，因此 O0 会在这些接口 tag 上重复执行，不能一次生成后长期沿用。
+
+## 模型
+
+```text
+vsched2 commit (pin) + toolchain + CPU_NUM
+  └── ../vdso_builder
+        └── vdso_output/
+              ├── libvsched2.so          （vDSO 本体，映射到内核/用户）
+              ├── libvsched2/            （wrapper：函数偏移 + VDSO_VTABLE）
+              │     ├── Cargo.toml       （path 依赖 vsched2）
+              │     └── src/api.rs       （生成物，禁止手改）
+              ├── vdso_version.map       （导出符号）
+              └── VDSO_STAMP             （新增：commit/CPU_NUM/toolchain）
+```
+
+两套 vtable：
+
+| 特权级 | 初始化位置 | 初始化者 | 注册的接口 |
+|---|---|---|---|
+| 内核 | `init_vsched2()`，在 `kernel_init_main` 前 | OS 内核 | `Task`、`Stack`、`Context`、`TrapInfo`、`SMP`、`VSpace`、`UserData`、`Irq` |
+| 用户 | 用户进程内，第一次执行用户 Scheduler 前 | 用户运行时 | `Task`、`Stack`、`Context`、`TrapInfo`、`SMP`、`Irq` |
+
+`VSpace`/`UserData` 是内核地址空间翻译接口，用户侧不注册；用户侧不得注册任何内核函数指针。
+
+## 规则与不变量
+
+- **I-01 生成物是产物**：`vdso_output` 只能由生成器产生；任何手改 `.so`、`api.rs`、符号表、偏移的行为都不允许。
+- **I-02 生成可追溯**：每次生成记录 vsched2 commit、`CPU_NUM`、工具链；生成物与记录不一致时，O0 校验失败，不进入编译。
+- **I-03 内核 vtable 先于使用**：`kernel_init_main`/`kernel_init_secondary` 前，内核侧所有 vtable 非空；次级核不重复注册内核 vtable，只初始化 per-CPU 状态。
+- **I-04 用户 vtable 先于用户 Scheduler**：第一次进入用户 `uschedule`/`push_task` 前，用户侧 `Task`/`Stack`/`Context`/`TrapInfo`/`SMP`/`Irq` 已初始化；用户实现只调用用户代码。
+- **I-05 入口只经 vtable**：OS 通过 `VDSO_VTABLE.raw_*` 进入调度模块，不直接链接 `.so` 符号；`raw_trap_entry` 的参数 1 为 trap 类型（0/1/2），参数 2 为 trap 后特权级（1 用户/0 内核）。
+- **I-06 不新增 `from_user`**：用户态发生的内核态 trap 与内核态 trap 的区分由 `trap_entry` 读取更新前的 `IN_KERNEL` 完成；OS 侧不引入额外参数。
+- **I-07 VVAR 由 `VvarData` 决定**：内核 `.vvar`、wrapper `VVAR_SIZE`、映射大小都从同一个 `size_of::<VvarData>()` 推导；新增接收队列后不写死页数。
+- **I-08 VVAR 是跨地址空间共享区**：`RECEIVE_QUEUES` 按 pid 索引，进程私有调度数据（用户 Scheduler/用户栈池）在可写私有段，不放进共享 VVAR。
+- **I-09 K/内核私有数据不进 VVAR**：`current_shadow_task()` 返回内核私有指针；用户 vtable 不注册、不访问 K、内核调度器和内核栈池。
+
+## 初始化时序
+
+### 内核
+
+1. `vdso::init()`：include `.so`，`load_and_init(0)` 加载/重定位内核副本，初始化内核空间 vtable 偏移（`vdso/src/lib.rs:59`）。
+2. `trampoline::init_trampoline` → `executor::init` → `init_vsched2`：注册内核 `Task`/`Stack`/`Context`/`TrapInfo`/`SMP`/`VSpace`/`UserData`/`Irq`，创建 init stack 和 init task，调用 `kernel_init_main`（`modules/trampoline/src/vsched2/mod.rs:703-719`）。
+3. 次级核：创建自己的 init stack/task，调用 `kernel_init_secondary`；per-CPU K、idle、handler 的登记放在 A3/A4 定义的初始化步骤，不在这里重复注册全局 vtable。
+
+### 用户进程
+
+1. 内核 `load_app` 映射 vDSO/VVAR，把 `vdso_base` 写入 auxv 的 `AT_SYSINFO_EHDR`（`modules/executor/src/loader.rs:105-107`）。
+2. 内核 `process_init(vspace)` 初始化该进程的用户 Scheduler 和用户栈池等私有数据（`modules/executor/src/executor.rs:453`）。
+3. 用户运行时在用户态读取 auxv，取得 `vdso_base`，调用 `init_vdso_vtable(base)` 初始化**用户侧** wrapper 的函数偏移。
+4. 用户运行时注册用户 `Task`/`Stack`/`Context`/`TrapInfo`/`SMP`/`Irq`。
+5. 之后才允许进入 `uschedule` 或调用用户侧 `push_task`。
+
+**引导边界**：首次进入用户态时，用户 Scheduler 是否已有可运行任务、用户 vtable 由哪段用户代码初始化，属于 A5 的核心问题；A1 只固定“任何用户 Scheduler 入口前必须完成第 3、4 步”，不在 A1 选定 bootstrap 方案。
+
+## 接口影响
+
+| 项 | 旧 | 新 | 理由 |
+|---|---|---|---|
+| 生成方式 | 旧 `vdso_output` 可被手工保留/修改 | 只通过 `vdso_builder` 从 pin 的 vsched2 生成；记录 stamp | 旧生成物已与 `interface.rs` 不一致 |
+| `init_vtable_Task` | 14 个参数，含 `match_set_state`/`is_coroutine`/`restore_context` | 按目标 `Task` 方法集合生成，含 `set_action`/`state_lock_*`/`context_type`/`restore_thread_context`/`restore_trap_context`/`set_wake_data` | 方法增删会改变参数个数和偏移；手改不可维护 |
+| `init_vtable_Context` | 3 个参数，含 `into_user_context` | 2 个参数（`into_kernel`/`into_user`） | `into_user_context` 删除 |
+| `init_vtable_TrapInfo` | 4 个参数，含 `new_handler` | 3 个参数（`from_task`/`handle`/`dealloc`），另加 `register_trap_handler` 入口 | handler 改由 OS 创建并登记 |
+| `Irq` | 无 | 新增 `init_vtable_Irq`（`disable`/`restore`） | 共享代码不能按编译目标依赖 `kernel_guard` |
+| 入口符号 | 无 `raw_uschedule` | 生成 `raw_uschedule`；保留 `raw_trap_entry`/`raw_thread_entry`/`raw_run_task`/`raw_kschedule` | 目标 `into_user`/`uschedule` 路径需要 |
+| K/idle | 无接口 | 生成 `current_shadow_task`/`register_idle_task` 等入口 | OS trap 入口和 idle 创建需要 |
+| 跨进程 | `push_task_into_process` | 删除/限制；新增接收队列接口 | 发送方不能直接推目标就绪队列 |
+| 用户基址 | 无约定 | auxv `AT_SYSINFO_EHDR` | 用户运行时不需要新系统调用即可定位 vDSO |
+| VVAR | 大小由旧 `VvarData` 决定 | 随 `VvarData` 接收队列增长，映射必须覆盖 | 接收队列按 pid 索引 |
+
+具体函数名以 vsched2 C1–C10 合入后的 `interface.rs` 和生成物为准；本表只约束“必须删除旧项、必须包含新项”。
+
+## 构建与验证
+
+### 生成入口（O0 实现）
+
+建议新增 `scripts/gen-vdso.sh`（或 make target），职责固定：
+
+1. 读取并校验 `VSCHED2_COMMIT`（默认取当前 `../vsched2` HEAD；发布时必须等于接口 tag）；
+2. 要求显式提供 `CPU_NUM`，并与 OS 的 `SMP` 成对；
+3. 在 `../vdso_builder` 运行生成器；
+4. 把生成 `libvsched2/Cargo.toml` 中写死的绝对路径改成相对路径（或推动生成器支持相对路径）；
+5. 写入 `vdso_output/VDSO_STAMP`（commit、`CPU_NUM`、toolchain）；
+6. 对比 `vdso_version.map` 与目标入口/`init_vtable_*` 集合，缺项直接失败；
+7. 不把生成物加入 git；干净检出的 README/Makefile 必须先跑该脚本。
+
+### 验证项
+
+| 测试 | 目的 | 方式 |
+|---|---|---|
+| 生成成功 | 从 pin 的 commit 可重复生成 | 删除 `vdso_output` 后运行生成脚本，记录 stamp |
+| 符号/vtable 对齐 | 没有旧 `is_coroutine`/`restore_context`/`match_set_state`/`new_handler`/`into_user_context`；有 `Irq`/`raw_uschedule`/`register_*`/`current_shadow_task` | 对照 `../vsched2/src/interface.rs`、`vdso_version.map`、`api.rs` 的参数个数 |
+| 内核初始化 | 所有内核 vtable 非空，启动到第一个任务 | `SMP=1 CPU_NUM=1 make run A=apps/coroutine_test` |
+| 用户初始化 | `init_vdso_vtable(base)` 后 `SMP::cpu_id` 等用户实现可调用；不调用内核函数 | A5 落地后的用户 smoke 测例 |
+| 干净检出 | 新 clone 按文档可生成并编译 | `rm -rf vdso_output && scripts/gen-vdso.sh && cargo check -p trampoline` |
+| 多核 | `CPU_NUM=SMP=4` 时数组大小与 OS 一致 | `SMP=4 CPU_NUM=4 make run` |
+
+## 未决/风险
+
+1. **vsched2 代码尚未到目标接口**：C1/C2 未实现，当前只能按契约写设计；S0 的 O0 至少等 C1/C2 合入并打接口 tag，C6–C9 改变 `Context`/`TrapInfo`/K/idle 入口时再生成一次。
+2. **生成器写绝对路径**：`libvsched2/Cargo.toml` 当前是 `/home/rosy/桌面/vsched2`；脚本要修正，或推动生成器输出相对路径。
+3. **`vdso_output` 被忽略**：干净检出无法解析 path 依赖；生成脚本必须成为构建前置，不能假设目录存在。
+4. **工具链固定**：`nightly-2026-05-26` 与 vsched2 的构建工具链必须同步；工具链升级要单独验证。
+5. **用户运行时位置**：`vdso/src/vsched2.rs` 是内核 crate 里的空文件，不能作为用户初始化实现；A5 要决定用户运行时 crate 和首次进入用户态的引导方式。
+6. **VVAR 容量**：接收队列按 pid 索引，`PROCESS_NUM=256`、容量 16 时约 70–100 KiB；A6 要用实际 `VvarData` 验证映射上限。
+
+## 相关文档
+
+- [设计索引](README.md)
+- [A2：Task、状态与 action](a2-task-state-action.md)
+- [0001 调度器适配计划](../../plans/0001-scheduler-adaptation/README.md)
+- [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md)
+- [vsched2 B2 接口变更表](../../../../vsched2/doc/analysis/scheduler-refactor/b2-interface-changes.md)
+- [async-os 现状](../../analysis/os-adaptation/current-state.md)
