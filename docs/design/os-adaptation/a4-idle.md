@@ -10,9 +10,9 @@ applies_to:
 
 # A4：idle
 
-> 目标设计，不是现状。idle 的归属、入口和选择规则以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md)、[同步、中断与 idle](../../../../vsched2/doc/design/concurrency-and-idle.md) 和 [C9 切片](../../../../vsched2/doc/plans/0003-scheduler-refactor/c0-slices.md) 为准。idle 入口的最终名称/ABI 仍是 Q-008。
+> 目标设计，不是现状。idle 的归属、入口和选择规则以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md)、[同步、中断与 idle](../../../../vsched2/doc/design/concurrency-and-idle.md) 和 [C9 切片](../../../../vsched2/doc/plans/0003-scheduler-refactor/c0-slices.md) 为准。Q-008 已由 vsched2 Q-074（`884115f`）关闭：入口为 `api::idle_entry() -> !`。
 >
-> **依据**：vsched2 设计基线 `merge-18` / `5e50625`；其中 [Q-071](../../../../vsched2/doc/questions.md) 在该 commit 将 `TrapWaitQueue` 移出 `Scheduler`，Q-063/Q-069 确定 idle 由 OS 创建/登记、只在内核设置。
+> **依据**：vsched2 设计基线 `merge-18` / `5e50625`；接口修正 `884115f`（[Q-072–Q-075](../../../../vsched2/doc/questions.md)）。其中 [Q-071](../../../../vsched2/doc/questions.md) 在 `5e50625` 将 `TrapWaitQueue` 移出 `Scheduler`；Q-063/Q-069 确定 idle 由 OS 创建/登记、只在内核设置；Q-074 确定 idle 入口。
 
 ## 问题/目标/非目标
 
@@ -21,7 +21,7 @@ applies_to:
 **目标**：
 
 - 明确每 CPU idle 的创建者、任务种类、内核栈、pid、优先级和登记接口；
-- 明确 idle 入口（`wfi` 循环）由谁提供、如何进入（Q-008）；
+- 明确 idle 入口（vsched2 `api::idle_entry() -> !`，内含 `wfi` 循环）及进入方式；
 - 明确 idle 只在内核设置、不进就绪/阻塞队列、不贡献优先级；
 - 明确无任务、K `Ready`、用户调度器空、idle 被中断时的选择与恢复路径；
 - 明确 `SCHEDULER_WAIT_CONTEXT` 删除后 OS 不再创建等待上下文；
@@ -58,7 +58,7 @@ applies_to:
 | 数量/归属 | 每 CPU 一个；只在内核设置，用户进程不创建 idle |
 | pid | 0（内核进程） |
 | 内核栈 | 独立内核栈，`TASK_STACK_SIZE`；不复用 K 的栈、不覆盖调度器栈 |
-| 入口 | 调度模块提供的 idle 入口（`wfi` 循环）；名称/ABI 见 Q-008 |
+| 入口 | `api::idle_entry() -> !`（`pub extern "C"`，内含 `wfi` 循环；vsched2 Q-074） |
 | 上下文类型 | 初始 `Thread`；被中断后按 `StackCtx(CtxType::Interrupt)` 为 `Trap` |
 | 优先级 | `LOWEST_PRIORITY`；idle 不进入就绪队列、不贡献最高优先级 |
 | 状态 | 运行时 `Running`；被中断时入口置 `Ready` 但不入队；下次被选中时恢复 |
@@ -75,7 +75,7 @@ applies_to:
 
 ### idle 入口
 
-入口是调度模块提供的函数（倾向 `idle_entry() -> !`），内部是：
+入口是 `api::idle_entry() -> !`（`pub extern "C"`，vsched2 Q-074），内部是：
 
 ```text
 loop {
@@ -160,24 +160,25 @@ loop {
 | 项 | 旧 | 新 | 理由 |
 |---|---|---|---|
 | `SCHEDULER_WAIT_CONTEXT` | vsched2 初始化时用 `new_handler` 创建；OS 不管理 | 删除；OS 创建 per-CPU idle | 等待上下文会覆盖 init 栈/上下文；idle 有独立 TCB/栈 |
-| idle 创建 | 无 | OS 用调度模块 idle 入口 + 独立内核栈创建 | OS 拥有 TCB/栈，调度器只管理选择 |
+| idle 创建 | 无 | OS 用 `api::idle_entry() -> !` + 独立内核栈创建 idle Task | OS 拥有 TCB/栈，调度器只管理选择 |
 | idle 登记 | 无 | `register_idle_task(cpu_id, task) -> bool` | 调度器保存 per-CPU 指针；只在内核设置 |
-| idle 入口 | 无 | vsched2 提供 `wfi` 循环入口（Q-008） | 入口逻辑属于调度模块；OS 不重复实现 |
+| idle 入口 | 无 | `api::idle_entry() -> !`（`pub extern "C"`，内含 `wfi` 循环；Q-074） | 入口逻辑属于调度模块；OS 不重复实现 |
 | `Task` 种类 | 无 `Idle` | OS 内部 `TaskKind::Idle`；`is_kernel=true`、pid=0、priority 最低 | 与 K/内核/用户任务区分 |
 | 内核线程构造 | 只有协程构造 | 新增 `new_kthread`（A3） | idle 需要函数入口 + 独立栈 |
 | trap 对 idle | 普通内核任务处理 | idle `Ready` 不入队、`TrapItem.task=None` | 避免 idle 进入就绪队列/被当作普通任务唤醒 |
 | 初始化顺序 | 只创建 init task | 主/次核在开中断前创建并登记 idle | 避免第一次无任务时没有 idle |
 
-## 未决 Q 与风险
+## 风险
 
-| 项 | 内容 | 影响 |
+Q-008 已关闭，本节没有未决 Q；以下是实现风险。
+
+| 风险 | 内容 | 影响 |
 |---|---|---|
-| Q-008 | idle 入口名称/ABI（`idle_entry() -> !` 还是其它） | 阻塞 A4/O4 和 vsched2 C9 |
-| 风险 1 | idle 入口在关中断下进入 WFI | CPU 永久睡眠；必须由 `run_task` 恢复 IRQ state |
-| 风险 2 | idle 迁移到其它 CPU | per-CPU 指针/栈错配；需要亲和性或调度器保证 |
-| 风险 3 | 最后一次检查与 WFI 之间到达通知 | 依赖时钟中断；测试需要覆盖“刚进入 WFI 就来工作” |
-| 风险 4 | idle 栈或页表映射在 WFI 期间被回收 | 唤醒后 trap 无法恢复；idle 资源必须与 CPU 同生命周期 |
-| 风险 5 | 误在用户进程创建 idle | 与 Q-069 冲突；初始化路径要断言只在内核 |
+| 1 | idle 入口在关中断下进入 WFI | CPU 永久睡眠；必须由 `run_task` 恢复 IRQ state |
+| 2 | idle 迁移到其它 CPU | per-CPU 指针/栈错配；需要亲和性或调度器保证 |
+| 3 | 最后一次检查与 WFI 之间到达通知 | 依赖时钟中断；测试需要覆盖“刚进入 WFI 就来工作” |
+| 4 | idle 栈或页表映射在 WFI 期间被回收 | 唤醒后 trap 无法恢复；idle 资源必须与 CPU 同生命周期 |
+| 5 | 误在用户进程创建 idle | 与 Q-069 冲突；初始化路径要断言只在内核 |
 
 ## 验证
 

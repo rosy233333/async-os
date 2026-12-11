@@ -31,7 +31,7 @@ applies_to:
 | 项 | 取值 | 说明 |
 |---|---|---|
 | async-os 基线 | `b3bd9c2` | 当前文档基线；代码自 `40ba018` 起未变 |
-| vsched2 设计基线 | `merge-18` / `5e50625` | `os-contract.md` 与 `design/` 在该 commit 的结论是权威来源 |
+| vsched2 设计基线 | `merge-18` / `5e50625`；接口修正 `884115f`（Q-072–Q-075） | `os-contract.md` 与 `design/` 的结论以这两点为权威来源 |
 | vsched2 实现状态 | C0 已关闭，C1+ 未开始 | 不能据当前代码判断目标接口；O0 必须等 C1/C2 代码与接口 tag |
 | 接口契约版本 | 未冻结 | 每个 C 切片合入后打接口 tag；OS 只引用 tag/commit，不跟 `main` 浮动 |
 | 架构 | riscv64 | x86_64 本轮不评估 |
@@ -57,8 +57,8 @@ applies_to:
 1. 生成物 `vdso_output` 是构建产物，不是源码；必须从 pin 的 vsched2 commit 重新生成，不能手改偏移。
 2. 内核 `Task` 实现只服务内核任务、影子任务 K 和 idle；用户任务由用户态 vtable 实现，内核不通过内核 vtable 恢复用户任务。
 3. OS 内部状态收束为目标四态 `Ready/Running/Blocked/Exited`，阻塞意图由 `SchedAction` 表达；删除 `Blocking`/`Waked` 和 `match_set_state`。
-4. `trap_entry` 不新增 `from_user` 参数：先读更新前的 `IN_KERNEL` 再分支；K 通过 `current_shadow_task()` 获取。
-5. handler 由 OS 每 CPU 创建并 `register_trap_handler` 登记；idle 由 OS 用调度模块提供的 idle 入口创建并 `register_idle_task` 登记。
+4. `trap_entry` 不新增 `from_user` 参数：先读更新前的 `IN_KERNEL` 再分支；K 由 OS 创建并 `register_shadow_task` 登记，通过 `current_shadow_task()` 获取。
+5. handler 由 OS 每 CPU 创建并 `register_trap_handler` 登记；idle 由 OS 用 `api::idle_entry()` 创建并 `register_idle_task` 登记。
 6. 接收队列在 VVAR 中按 pid 索引，容量默认 16；跨进程唤醒只写接收队列，不直接推目标就绪队列。
 
 ## 相关文档
@@ -68,8 +68,8 @@ applies_to:
 | [设计索引](../../design/os-adaptation/README.md) | A1–A7 设计文档入口与状态 | draft |
 | [A1：vDSO 生成与 vtable ABI](../../design/os-adaptation/a1-vdso-abi.md) | 生成物、两套 vtable、入口与 VVAR | draft |
 | [A2：Task、状态与 action](../../design/os-adaptation/a2-task-state-action.md) | 四态/action、状态锁、上下文类型、priority | draft |
-| [A3：trap 入口、K 与 handler](../../design/os-adaptation/a3-trap-k-handler.md) | trap 分类、K、handler、子服务任务 | draft（P0：Q-001/Q-002/Q-010） |
-| [A4：idle](../../design/os-adaptation/a4-idle.md) | idle 创建/登记/选择/中断 | draft（Q-008） |
+| [A3：trap 入口、K 与 handler](../../design/os-adaptation/a3-trap-k-handler.md) | trap 分类、K、handler、子服务任务 | draft（Q-001/Q-002/Q-010 已关闭） |
+| [A4：idle](../../design/os-adaptation/a4-idle.md) | idle 创建/登记/选择/中断 | draft（Q-008 已关闭） |
 | [问题台账](../../questions.md) | 未决/有倾向的问题 | — |
 | [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) | vsched2 侧的接口/ABI 义务（唯一来源） | draft |
 | [async-os 现状分析](../../analysis/os-adaptation/current-state.md) | 旧实现与接入点（基线 `b3bd9c2`） | draft |
@@ -83,8 +83,8 @@ applies_to:
 |---|---|---|---|---|---|
 | A1 | vDSO 生成、两套 vtable、入口 ABI、VVAR 映射 | [a1-vdso-abi.md](../../design/os-adaptation/a1-vdso-abi.md) | 生成链可复现；初始化点/入口/映射有唯一约定 | — | draft |
 | A2 | Task 四态/action、状态锁、上下文类型、priority | [a2-task-state-action.md](../../design/os-adaptation/a2-task-state-action.md) | 旧→新→理由完整；内核/K/idle 的判定明确 | A1 | draft |
-| A3 | trap 入口、per-CPU K、handler/子服务任务 | [a3-trap-k-handler.md](../../design/os-adaptation/a3-trap-k-handler.md) | 入口参数、K 所有权、handler 创建/登记、生命周期明确 | A1、A2 | draft（P0：Q-001/Q-002/Q-010） |
-| A4 | idle 创建、登记、选择与 trap | [a4-idle.md](../../design/os-adaptation/a4-idle.md) | 只在内核设置；入口/栈/状态/中断约定明确 | A1–A3 | draft（Q-008） |
+| A3 | trap 入口、per-CPU K、handler/子服务任务 | [a3-trap-k-handler.md](../../design/os-adaptation/a3-trap-k-handler.md) | 入口参数、K 所有权、handler 创建/登记、生命周期明确 | A1、A2 | draft（Q-001/Q-002/Q-010 已关闭） |
+| A4 | idle 创建、登记、选择与 trap | [a4-idle.md](../../design/os-adaptation/a4-idle.md) | 只在内核设置；入口/栈/状态/中断约定明确 | A1–A3 | draft（Q-008 已关闭） |
 | A5 | 用户态调度器、用户 vtable、`into_user`/`into_kernel` | `a5-user-scheduler-context.md` | 每进程一个用户 Scheduler；不替内核选进程 | A1、A2、A3 | 未开始 |
 | A6 | VVAR 接收队列、跨进程唤醒、进程生命周期 | `a6-receive-queue-ipc.md` | 布局/容量/失败语义/优先级/清理明确 | A1、A2、A5 | 未开始 |
 | A7 | 测试分层、构建入口、旧测试处置 | `a7-test-build.md` | 每条设计有可执行验证；旧二进制有处置结论 | A1–A6 | 未开始 |
@@ -197,8 +197,8 @@ applies_to:
 ## 当前状态
 
 - 当前所在：阶段 A。A1–A4 已建立设计初稿（`draft`）；A5–A7 未开始；B/C 未开始。
-- A3 有 3 个 P0 接口项先在 [问题台账](../../questions.md) 收敛：Q-001（K 创建/登记）、Q-002（`handle` 委派/唤醒责任）、Q-010（handler 入口 ABI）。这些项需要 vsched2 C6/C7 补契约，关闭前 A3 不能 `decided`。
-- A4 依赖 vsched2 C9 的 idle 入口（Q-008）；A2 的状态锁/优先级（Q-004/Q-005）、A1 的生成方式（Q-006）作为有倾向项待评审。
+- Q-001、Q-002、Q-008、Q-010 已由 vsched2 `884115f` 的 Q-072/Q-075/Q-074/Q-073 关闭；A3/A4 保持 `draft` 等待整篇评审。
+- 仍需在 A2/A5/A6/A7 收敛的有 Q-003（用户 bootstrap）、Q-004（状态锁）、Q-005（priority 映射）、Q-006（vdso_output 生成方式）、Q-009（旧测试二进制），见 [问题台账](../../questions.md)。
 - 实现不在当前阶段：O0 需要 vsched2 C1/C2 的代码和接口 tag，当前 vsched2 只有 C0 设计结论。
 - 现有分析文档（`current-state.md`/`required-changes.md`/`test-plan.md`）是初步材料，基线早于 vsched2 C0；与契约冲突处（如 `trap_entry` 参数、idle 入口）以 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 A 设计为准，B 阶段会重新产出。
 - 本计划保持 `draft`，不写 C 实现步骤。

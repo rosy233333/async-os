@@ -60,7 +60,7 @@ applies_to:
 | 用户态中断 | `privilege == 1` | 保持未实现；不误走 K |
 | K 跨核完成 | handler 在另一 CPU 完成，目标核睡眠 | 先写结果/Ready；不主动 IPI；目标核由时钟中断唤醒并恢复 K |
 | K 嵌套/再次 trap | K 恢复前再次 trap | 同核不出现第二个 K；新 trap 排队 |
-| handler 不阻塞 | 简单 trap | handler 内联处理；不 `block_on` |
+| handle 返回语义 | 简单/委派/失败 | `0` handler 唤醒；`1` handler 不唤醒；`-1` handler 暂时 panic；不 `block_on` |
 | 子服务任务 | 耗时/阻塞/跨 vspace | 只处理一条 TrapInfo；不访问 TrapWaitQueue；可阻塞/中断；从创建起属于目标 vspace；不在任务内切换 vspace；可以在一个 vspace 中创建属于另一个 vspace 的子服务任务 |
 
 ### T3：idle

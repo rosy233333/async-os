@@ -12,7 +12,7 @@ applies_to:
 
 > 本文只列 **OS 仓**要改的内容；调度器仓的接口/ABI 义务见 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md)。两项工作分开评审、分计划；本文不预设 vsched2 的 C 切片顺序。
 
-> **基线提醒**：本文是阶段 A 之前的初步分析（基线 `b3bd9c2`，代码自 `40ba018` 起未变）。其中 `trap_entry` 需要新增 `from_user` 参数、idle 由 OS 自己实现 `wfi` 循环等表述已与 vsched2 C0 后的契约不一致；以 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 [A3/A4 设计索引](../../design/os-adaptation/README.md) 为准，B 阶段会重新产出差异表。
+> **基线提醒**：本文是阶段 A 之前的初步分析（基线 `b3bd9c2`，代码自 `40ba018` 起未变）。文中曾出现的 `trap_entry` 新增 `from_user`、idle 由 OS 自己实现 `wfi` 循环等表述已按 vsched2 `884115f` 修正；以 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 [A3/A4 设计索引](../../design/os-adaptation/README.md) 为准，B 阶段会重新产出差异表。
 
 ## 分组的依赖关系
 
@@ -60,9 +60,9 @@ O0 必须先做，否则旧 wrapper 的函数偏移和 vtable 参数会与新 vs
 |---|---|
 | 文件 | `modules/trampoline/src/arch/riscv/mod.rs`、`modules/trampoline/src/vsched2/mod.rs`、`modules/taskctx/src/task.rs` |
 | 现状 | `slow_path_entry` 把 trap 保存到 `current_task` 的 `CtxType::Interrupt`，统一 `raw_trap_entry(1/0, 0)`；没有 K，没有用户态发生的内核态 trap 与内核态 trap 的区分 |
-| 目标 | 用户态发生的内核态 trap：通过 `current_shadow_task()` 取 per-CPU K，把 trap 上下文保存到 K，`IN_KERNEL`/旧特权级信息传给 `trap_entry`；内核态 trap：保存到当前内核任务；`privilege == 1` 的用户态中断保持未实现 |
-| 关键缺口 | 当前 `raw_trap_entry(trap_type, privilege)` 只有“trap 后特权级”；用户态发生的内核态 trap 与内核态 trap 的 trap 后特权级都是 0，OS 不能只靠这个参数区分，需要新增 `from_user`/旧 `IN_KERNEL` 参数或等价入口 |
-| 理由 | K 的所有权、地址空间和直接恢复（Q-049/Q-058）要求 trap 入口保存到 K，而不是 U；否则内核仍会覆盖用户任务 TCB |
+| 目标 | OS 创建 per-CPU K 并 `register_shadow_task(cpu_id, task) -> bool` 登记；用户态发生的内核态 trap：通过 `current_shadow_task()` 取已登记的 K，把 trap 上下文保存到 K；内核态 trap：保存到当前内核任务；`privilege == 1` 的用户态中断保持未实现 |
+| 关键缺口 | 当前 `raw_trap_entry(trap_type, privilege)` 只有“trap 后特权级”；用户态 trap 与内核 trap 的 trap 后特权级都是 0。目标由 `trap_entry` 读取更新前的 `IN_KERNEL` 区分，OS trap 入口用 `sstatus.SPP` 选择保存到 K 还是当前任务；不需要新增 `from_user` 参数 |
+| 理由 | K 的所有权、地址空间和直接恢复（Q-049/Q-058/Q-072）要求 trap 入口保存到 K，而不是 U；否则内核仍会覆盖用户任务 TCB |
 | 验证 | 用户态系统调用/缺页：K 保存、handler、`run_shadow_task` 恢复；内核态异常：当前内核任务；用户态中断：仍未实现；K 的 pid/地址空间正确 |
 | 依赖 | O0、O1 |
 
@@ -72,7 +72,7 @@ O0 必须先做，否则旧 wrapper 的函数偏移和 vtable 参数会与新 vs
 |---|---|
 | 文件 | `modules/trampoline/src/vsched2/mod.rs`、`modules/trampoline/src/init_api.rs`、`modules/executor/src/*` |
 | 现状 | `TrapInfo::new_handler` 动态 `KERNEL_EXECUTOR.new_ktask`；`TrapInfo::handle` 用 `block_on(vsched2_trap_handle)`，会阻塞；没有 boot 时每 CPU 一个 handler 的固定池 |
-| 目标 | 启动阶段每 CPU 创建一个 handler（固定队列 cpuid，不阻塞，循环取 TrapInfo）；耗时/阻塞/跨 vspace 由 `handle` 创建子服务任务；子服务任务只处理一条 TrapInfo，不访问 `TrapWaitQueue`，可阻塞/中断，从创建起属于目标 vspace，不在任务内切换 vspace，可以在一个 vspace 中创建属于另一个 vspace 的子服务任务 |
+| 目标 | 启动阶段每 CPU 创建一个 handler（固定队列 cpuid，不阻塞，循环取 TrapInfo）；`TrapInfo::handle(...) -> isize`：`0` 未委派/handler 唤醒，`1` 已委派/子服务任务唤醒，`-1` 失败暂时 panic；耗时/阻塞/跨 vspace 由 `handle` 创建子服务任务；子服务任务只处理一条 TrapInfo，不访问 `TrapWaitQueue`，可阻塞/中断，从创建起属于目标 vspace，不在任务内切换 vspace，可以在一个 vspace 中创建属于另一个 vspace 的子服务任务 |
 | 子项 | 1. `init_vsched2` 为每个 CPU 创建 handler；2. `TrapInfo::handle` 不 `block_on`，改为 inline 或 spawn 子服务任务；3. 子服务任务持有 TrapFrame/TrapInfo 的拷贝或所有权；4. handler/任务的 CPU 亲和性（`TaskInner.cpu_set`） |
 | 理由 | 目标 I-02/I-13：handler 不阻塞；阻塞/跨 vspace 必须移出 handler，否则 trap 队列会卡住 |
 | 验证 | 简单系统调用 inline；缺页/阻塞在子服务任务；跨 vspace trap 由目标 vspace 子服务任务处理；handler 数量 = CPU 数 |
@@ -84,7 +84,7 @@ O0 必须先做，否则旧 wrapper 的函数偏移和 vtable 参数会与新 vs
 |---|---|
 | 文件 | `modules/trampoline/src/vsched2/mod.rs`、`modules/trampoline/src/init_api.rs`、`modules/taskctx/src/task.rs`、`modules/taskctx/src/kstack.rs` |
 | 现状 | 没有 idle 任务；删除 `SCHEDULER_WAIT_CONTEXT` 后没有“无任务等待”路径 |
-| 目标 | 每 CPU 一个内核 idle 任务：OS 创建 pid=0、循环 `wfi`、独立内核栈的 Task，通过 `register_idle_task(cpu_id, task)` 登记；idle 不进就绪/阻塞队列，不贡献优先级；就绪/接收队列都空时由内核选择 idle；只在内核设置（Q-069） |
+| 目标 | 每 CPU 一个内核 idle 任务：OS 用 `api::idle_entry() -> !` 创建 pid=0、独立内核栈的 Task，通过 `register_idle_task(cpu_id, task) -> bool` 登记；idle 不进就绪/阻塞队列，不贡献优先级；就绪/接收队列都空时由内核选择 idle；只在内核设置（Q-069/Q-074） |
 | 子项 | 1. 创建 idle Task 并登记；2. `kschedule`/`uschedule` 无任务时选择 idle；3. `trap_entry` 对 K/idle 的 Ready 不放入就绪队列；4. idle 被中断时上下文保存在 idle 自身 TCB |
 | 理由 | Q-018/Q-063/Q-069；idle 的生命周期/栈由 OS 创建，选择由调度器管理 |
 | 验证 | 无任务进入 WFI；时钟中断唤醒；idle 中断不进入就绪队列；用户调度器空时进入内核选 idle；每 CPU 独立 idle |
