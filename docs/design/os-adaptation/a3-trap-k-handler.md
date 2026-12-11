@@ -12,7 +12,7 @@ applies_to:
 
 # A3：trap 入口、K 与 handler
 
-> 目标设计，不是现状。trap 入口参数、K 的取得、handler 登记和子服务任务语义以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 [trap 设计](../../../../vsched2/doc/design/trap.md) 为准。本文只决定 OS 侧实现和需要 vsched2 补齐的接口；A3 仍有 P0 待确认项（Q-001/Q-002/Q-007/Q-010），未达到 `decided`。
+> 目标设计，不是现状。trap 入口参数、K 的取得、handler 登记和子服务任务语义以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 [trap 设计](../../../../vsched2/doc/design/trap.md) 为准。本文只决定 OS 侧实现和需要 vsched2 补齐的接口；A3 仍有 P0 待确认项（Q-001/Q-002/Q-010），未达到 `decided`。
 >
 > **依据**：vsched2 设计基线 `merge-18` / `5e50625`；其中 [Q-071](../../../../vsched2/doc/questions.md) 在该 commit 将 `TrapWaitQueue` 移出 `Scheduler`，因此本文按 per-CPU 内核私有队列描述 handler，不按 `Scheduler` 成员描述。
 
@@ -27,7 +27,7 @@ applies_to:
 - 明确 OS 需要的内核线程构造器和 handler 的创建/登记；
 - 明确 `TrapInfo::from_task`/`handle`/`dealloc` 的生命周期和子服务任务；
 - 明确跨 vspace、跨核完成、用户态中断的边界；
-- 把需要 vsched2 补的接口集中列出，作为 Q-001/Q-002/Q-007/Q-010 的输入。
+- 把需要 vsched2 补的接口集中列出，作为 Q-001/Q-002/Q-010 的输入。
 
 **非目标**：
 
@@ -128,6 +128,15 @@ TaskInner::new_kthread(
 - 完成后唤醒原任务：K → `Ready`（不入队）；普通内核任务 → `Ready` + `push_task`；若原任务已 `Exited`，按状态机释放，不重复入队。
 - 持有原任务指针和 `is_shadow`；原任务/进程在完成前必须有效（Q-056）。
 
+### 子服务任务的构造（Q-007）
+
+Q-007 已关闭：子服务任务由 `TrapInfo::handle` 内部创建，不设置专门的构造接口，也不新增 vsched2 契约。
+
+- `handle` 负责决定内联还是委派；委派时在内部创建只处理本条 TrapInfo 的子服务任务。
+- OS 内部可以按目标 pid 取 `Executor`、`page_table_token` 和内核任务构造器；这些是 OS 内部实现，不进入 vsched2 接口。
+- 如果现有创建路径含 async 锁/等待，只能在 OS 内部改成同步、非阻塞的构造路径；不能在 handler 内 `block_on`，否则 handler 变相阻塞。
+- `handle` 返回 `Delegated` 时，handler 不唤醒原任务；由子服务任务完成唤醒（Q-002）。
+
 ### TrapInfo 生命周期
 
 - `from_task(task)`：从 K 或当前内核任务的 `StackCtx(CtxType::Interrupt)` 复制 `TrapFrame` 到 Box；task 指针只在处理期间有效。
@@ -208,7 +217,7 @@ TaskInner::new_kthread(
 | `TrapInfo::from_task` | 读 `taskctx::Task::trap_frame` | 语义不变；传入 K 或内核任务 | K 是内核任务，不需要特殊分支 |
 | `TrapInfo::dealloc` | 释放 Box | 语义不变；`handle` 委派时复制数据，不引用 `self` | 避免 handler 返回后悬垂 |
 | OS 内核线程 | 只有协程构造 | 新增 `new_kthread`（OS 内部） | handler/子服务/idle 需要函数入口 + 独立栈 |
-| 跨 vspace 子服务 | 无 | 按 pid 在目标 `Executor` 创建内核任务（Q-007） | 子服务从创建起属于目标 vspace |
+| 跨 vspace 子服务 | 无 | 由 `TrapInfo::handle` 内部创建；不新增专门构造接口（Q-007 已关闭） | 子服务从创建起属于目标 vspace；构造是 handle 的内部实现 |
 | `TrapItem.is_shadow` | 无 | vsched2 内部标记 | handler 判断 K 与普通内核任务 |
 
 ## 未决 Q 与风险
@@ -217,7 +226,6 @@ TaskInner::new_kthread(
 |---|---|---|
 | Q-001 | K 由 OS 创建并 `register_shadow_task`，还是 vsched2 创建 | 阻塞 A3/O2 和 vsched2 C6 |
 | Q-002 | `handle` 返回 `Inline`/`Delegated`，还是由 `handle` 全权负责唤醒 | 阻塞 A3/O3 和 vsched2 C7 |
-| Q-007 | 跨 vspace 子服务任务的同步构造入口 | 阻塞跨 vspace trap |
 | Q-010 | handler 入口参数（无参/queue 指针） | 阻塞 handler 创建 |
 | 风险 1 | K 的栈和 `run_shadow_task` 的 `current_stack` 交接错误 | 可能覆盖调度器栈或用户现场 |
 | 风险 2 | 子服务任务与 TrapInfo/原任务生命周期不一致 | 悬垂指针/重复唤醒 |
