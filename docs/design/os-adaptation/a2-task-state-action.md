@@ -15,6 +15,8 @@ applies_to:
 
 > 目标设计，不是现状。`Task` 的签名和调度器侧行为以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 [Q-064 分析](../../../../vsched2/doc/analysis/scheduler-refactor/q-064-context-restore.md) 为准。本文只决定 OS 侧的 `Task` 实现、状态锁和上下文恢复。
 >
+> **依据**：vsched2 设计基线 `5e50625`；接口补充至 `8181e14`（Q-072–Q-078；vsched2 Q-076 仍 open，OS 调用点需审计）。状态同步约定见 `4c17599`/`5d3d715`；线程 Waker 见 D-007/`244a29c`；`complete_trap` 见 `8181e14`。
+>
 > 两个边界先写清：
 >
 > - **普通任务的状态/action 由调度器代码和调度 API 设置，OS 侧不设置。** OS 只实现 `state`/`set_state`/`set_action` 原语供调度器调用；OS 的等待、定时、让权路径不直接改状态或 action。K 的完成发布属于 trap 完成路径，见 A3。
@@ -27,12 +29,13 @@ applies_to:
 **目标**：
 
 - 调度器只看到 `Ready/Running/Blocked/Exited`；OS 内部旧枚举可以暂时保留，但不能泄漏、不能在调度器路径使用；
-- OS 不设置状态/action；等待、定时、让权改为使用调度器的 waker/阻塞队列 API；
-- 明确 `state_lock_acquire/release` 的 OS 实现边界；持锁期间 `state()`/`set_state()` 的语义仍待定（Q-004）；
+- OS 不设置状态/action；等待、定时、让权改为使用调度器 API/Waker（协程 `poll(cx)`，线程 `current_task_waker()` + `park_current()`）；
+- 明确 `state_lock_acquire/release` 的 OS 实现边界：`state()`/`set_state()`/`set_action()` 自身不同步，调用方必须持有状态锁；OS 用独立不可重入锁；
+- 明确线程/协程的外部等待：协程用 `poll(cx)` 的 Waker，线程用 `current_task_waker()` + `park_current()`；
 - 明确 `context_type`、`is_kernel`、`pid`、`priority`、`set_wake_data` 对内核任务、K、idle 的取值；
 - 明确 K 的上下文存储在 `StackCtx(CtxType::Interrupt)`，不使用 `utrap_frame`；
 - 明确线程/trap 上下文恢复的拆分和 `sstatus.SPP` 判定；
-- 讨论 OS 等待队列与调度器阻塞队列的边界（Q-011）。
+- 明确 OS 等待队列与调度器阻塞队列的边界：OS 等待队列保留，线程/协程都用 Waker；调度器不增加停车层。
 
 **非目标**：
 
@@ -118,15 +121,9 @@ OS 不直接调用 `set_state`/`set_action` 完成让权、阻塞或唤醒；只
 - OS 代码不再为调度器任务设置 `Blocking`/`Waked`；旧路径要么删除，要么限制在不会被调度器看到的内核对象上；
 - O7 清理时再删除旧变体和死代码。
 
-这样避免一次性重命名 `Runable`/删除变体牵动 `taskctx`、`task_api`、`trampoline` 的大量调用点，同时用 panic 保证“保留但不用”不是静默泄漏。
-
 ### K 的上下文存储：`StackCtx(CtxType::Interrupt)`
 
-K 的用户 trap 现场保存在 K 的 `StackCtx(CtxType::Interrupt)`，不使用 `utrap_frame`：
-
-- K 是内核任务，保存的是 trap/interrupt 上下文，`CtxType::Interrupt` 正是现有 `restore_from_stack_ctx` 的分支；
-- `TrapInfo::from_task` 通过 `Task::trap_frame()` 读取 `StackCtx`；K 不需要特殊分支；
-- `Task::context_type()` 由 `StackCtx` 得到 `Trap`，K 不需要“K 特判”；
+- K 是内核任务，保存的是 trap/interrupt 上下文；`TrapInfo::from_task` 和 `Task::context_type` 都从 `StackCtx` 得到 trap 上下文，K 不需要特判；
 - `utrap_frame` 属于旧内核用户任务表示；目标用户任务在用户任务库中，K 不应借用它；
 - 实现注意：`set_stack_ctx` 会带 `kstack`，`run_shadow_task`/调度器要按现有约定消费或替换；K 使用独立内核栈，不能被调度器栈/idle 栈覆盖。
 
@@ -135,8 +132,8 @@ K 的用户 trap 现场保存在 K 的 `StackCtx(CtxType::Interrupt)`，不使�
 - **I-01 调度器四态**：调度器只看到 `Ready/Running/Blocked/Exited`；OS 内部可暂时保留 `Runable`/`Blocking`/`Waked`，但不得把 `Blocking`/`Waked` 传给调度器；`Task::state` 遇到它们 panic。
 - **I-02 action 与状态同锁**：`state` 与 `action` 由同一临界区保护；任何“读状态再改状态/action”的复合操作必须持有 `state_lock`。
 - **I-03 状态锁**：`state_lock_acquire` 返回一个 `*const ()` token，`state_lock_release` 用同一 token 释放；同一任务不允许嵌套获取；持锁期间本核中断关闭。
-- **I-04（待定，Q-004）**：vsched2 在持有 `state_lock` 时可能调用 `state()`/`set_state()`/`set_action()`；OS 如何支持这种锁内读写（持锁 CPU 重入、状态/action 打包、或其它方案）尚未决定，不以“必须重入读”作为已定不变量。
-- **I-05 OS 不设置普通任务的状态/action**：OS 的让权、阻塞、唤醒、定时路径不直接调用 `Task::set_state`/`set_action`；状态/action 由调度器循环/API 设置。OS 只提供原语和调度器 waker/阻塞队列的调用点。K 的完成发布见 A3。
+- **I-04 状态锁是唯一同步点**：`state()`/`set_state()`/`set_action()` 自身不获取、不释放锁；调用方必须持有 `state_lock`；锁不可重入，临界区覆盖完整读改写以及需要与队列/通知原子衔接的操作。OS 实现独立不可重入锁 + 无锁访问器；OS 调用点要按 vsched2 Q-076 审计。
+- **I-05 OS 不设置普通任务的状态/action**：OS 的让权、阻塞、唤醒、定时路径不直接调用 `Task::set_state`/`set_action`；状态/action 由调度器循环/API 设置。OS 只提供原语和调度器 waker 的调用点。K 的完成发布通过 `complete_trap`，见 A3。
 - **I-06 context_type**：K 固定 `Trap`；有 `StackCtx::Interrupt` 的任务为 `Trap`；有 `StackCtx::Thread` 的任务为 `Thread`；无 `StackCtx` 的协程为 `Coroutine`。`utrap_frame` 不参与内核 `Task` 的 `context_type`；用户任务由用户任务库实现。
 - **I-07 is_kernel**：内核线程/协程、K、idle 为 `true`；用户任务不由内核 vtable 表示，其 `is_kernel` 由用户任务库定义。不能用 `pid == 0` 或 `is_coroutine` 推断。
 - **I-08 pid**：内核任务返回所属进程 id（内核进程为 0）；K 返回被中断用户任务 U 的 pid，由 trap 入口 `set_pid`；idle 为 0。
@@ -144,7 +141,7 @@ K 的用户 trap 现场保存在 K 的 `StackCtx(CtxType::Interrupt)`，不使�
 - **I-10 wake data**：`set_wake_data(u64)` 做单次原子写（Release）；OS 侧提供 `get_wake_data()`（Acquire），不通过 `Task` trait 暴露 getter；只有目标地址空间的接收方可以写。
 - **I-11 恢复**：`restore_thread_context` 只恢复同特权级线程；`restore_trap_context` 按保存的 `sstatus.SPP` 选择 `preempt_return`（SPP=1，内核）或 `user_return`（SPP=0，用户）；两者都不切换地址空间、不设置当前栈。
 - **I-13 退出**：`dealloc` 只在任务按状态机到达 `Exited` 后调用；K 不复用 `dealloc`（per-CPU 槽保留），idle 不退出。
-- **I-14 唤醒/入队归调度器**：OS 不用 `push_task` 实现普通等待队列的唤醒，也不在等待队列里做 `Ready`/`Blocked` 转换；任务创建/初始化和 K 完成发布按调度器提供的 API 处理。提前唤醒、重复入队由调度器 waker/阻塞队列处理。
+- **I-14 唤醒/入队归调度器**：OS 不用 `push_task` 实现普通等待队列的唤醒，也不在等待队列里做 `Ready`/`Blocked` 转换；任务创建/初始化和 K 完成发布按调度器提供的 API 处理。提前唤醒、重复入队由调度器 waker 处理。
 
 ## 路径/时序（调度器实现，OS 只需提供原语）
 
@@ -154,7 +151,7 @@ K 的用户 trap 现场保存在 K 的 `StackCtx(CtxType::Interrupt)`，不使�
 |---|---|---|
 | 线程让权/阻塞 | `resched()` 保存 `Thread` 上下文并进 `raw_thread_entry` | 调度器 API 设 action；`thread_entry` 设状态/入队 |
 | 协程让权/阻塞 | 无（`poll` 由调度器调用） | 调度器设 action、`run_task` 设状态 |
-| 唤醒 | 等待队列只保存/触发调度器 waker；不设状态、不 `push_task` | waker 在 Running 时设 `Yield`，Blocked 时置 `Ready` 并入队 |
+| 唤醒 | 等待队列只保存/触发调度器 waker（协程来自 `poll(cx)`，线程来自 `current_task_waker`）；不设状态、不 `push_task` | waker 在 Running 时设 `Yield`，Blocked 时置 `Ready` 并入队 |
 | 用户 trap | trap 入口保存上下文到 K | `trap_entry` 设 K 状态、入队；handler 完成置 Ready |
 | K 恢复 | `restore_trap_context()` 恢复 K 的 `StackCtx` | `kschedule` 切 vspace、`run_shadow_task` 设 `CURRENT_TASK`/状态 |
 | 内核 trap | trap 入口保存到当前任务 | `trap_entry`/`run_task` 设状态并恢复 |
@@ -175,7 +172,7 @@ K 的用户 trap 现场保存在 K 的 `StackCtx(CtxType::Interrupt)`，不使�
 
 ### 唤醒
 
-1. OS 等待队列/定时器持有调度器 waker（协程来自 `poll(cx)`；线程来自调度器提供的机制，见 Q-011）；
+1. OS 等待队列/定时器持有调度器 waker（协程来自 `poll(cx)`；线程来自 `current_task_waker()`）；
 2. `notify_*` 调用 `waker.wake()`；
 3. 调度器 waker 在 `Running` 时设 `Yield`，在 `Blocked` 时置 `Ready` 并入队；
 4. OS 不读取/修改任务状态，不直接 `push_task`。
@@ -193,40 +190,41 @@ K 的用户 trap 现场保存在 K 的 `StackCtx(CtxType::Interrupt)`，不使�
 2. 调度器选择该任务时 `context_type = Trap`；
 3. `restore_trap_context()` 根据 `sstatus.SPP` 选择 `preempt_return`（内核 trap）或 `user_return`（不应发生在内核任务上，若发生说明状态错误）。
 
-## OS 等待队列与调度器阻塞队列（Q-011，待讨论）
+## OS 等待队列、线程 Waker 与阻塞队列（Q-011，已关闭）
 
-**结论：不能把系统中的阻塞队列全部替换为 vsched2 的 block queue。**
-
-原因：
+不能替换的原因：
 
 - vsched2 block queue 是固定容量：`BLOCK_QUEUE_NUM`（当前 16）、`BLOCK_QUEUE_SIZE`（当前 64），不是按 OS 对象动态增长；
 - 它没有超时、没有按对象键（futex 地址、pipe 端点等）索引的能力；OS 的等待对象数量和生命周期远超 16 条队列；
 - 它是进程/特权级私有的（用户态和内核态各一份），而 OS 的某些等待需要跨地址空间/跨特权级；
 - OS 的等待语义包含条件重查、公平性、通知计数和对象生命周期；block queue 只提供“挂起/唤醒”原语。
 
-可以适配协程唤醒流程：OS 等待队列保留对象/条件/超时语义，只把“停车”交给调度器 waker/block queue。
+Q-011 的结论（vsched2 D-007/Q-077，`244a29c`）：
 
-| 等待类型 | 建议 |
+- **协程**：等待队列保存 `poll(cx)` 注入的调度器 Waker；
+- **线程**：用 `current_task_waker()` 取得调度器 Waker；等待时调用 `park_current()`（`JustBlock`），不进入 block queue；
+- **统一唤醒**：外部等待队列保存 Waker，事件到达时直接 `Waker::wake()`；`Blocked → Ready` 入队，`Running → Yield`；
+- **不增加停车层**：调度器不保存 OS 任务作为“停车”条目；block queue 仍只用于调度器自己的阻塞 API；
+- **用户任务库**：A5 复用同一套 Waker/`park_current` 机制；
+- **生命周期**：Waker 非拥有、不持 Task 强引用；外部等待队列必须在任务退出/队列销毁前注销 Waker；同一阻塞周期只支持一个 Waker，多唤醒源需要额外协议。
+
+| 等待类型 | 做法 |
 |---|---|
-| 协程/future 等待 | OS 等待队列保存 `poll(cx)` 注入的调度器 waker；`notify_*` 调 `wake()`；不设置状态/action |
-| 线程等待 | 用调度器 block queue（`block(id)`/`wake_task(id, task)`）作为停车层；OS 等待队列保留对象/条件 |
-| 定时等待 | timer 保存调度器 waker；到期 `wake()`；不设置状态 |
-| futex/poll/select 等 | 优先保留 OS 等待队列；线程模式需要共享 block queue 或新的调度器唤醒接口（见 Q-011） |
+| 协程/future 等待 | OS 等待队列保存 `poll(cx)` 的 Waker；`notify_*` 调 `wake()`；不设置状态/action |
+| 线程等待 | OS 等待队列保存 `current_task_waker()` 的 Waker；**先注册 Waker，再重新检查条件，再 `park_current()`**；不进入 block queue |
+| 定时等待 | timer 保存对应 Waker；到期 `wake()`；不设置状态 |
+| futex/poll/select 等 | 保留 OS 等待队列；按线程/协程分别使用 `current_task_waker`/`cx.waker()` |
 
-需要决定（Q-011）：
-
-1. 线程等待统一到一条/少量 OS 专用 block queue，还是每个等待对象分配队列号？
-2. 是否请 vsched2 提供“按任务指针唤醒/挂起”的通用 API，避免 16 条队列成为 OS 等待对象的瓶颈？
-3. 用户任务库（A5）使用自己的 block queue，还是复用同一套机制？
+`taskctx::wakeup_task` 和 OS 侧 Waker 不再用于调度器任务；`task_api::block_current` 改为“注册 Waker + 重新检查条件 + `park_current()`”。
 
 ## 接口影响
 
 | 项 | 旧 | 新 | 理由 |
 |---|---|---|---|
 | `TaskState` | `Running/Runable/Blocking/Waked/Blocked/Exited` | 调度器可见 `Ready/Running/Blocked/Exited`；OS 内部暂留旧枚举，`Blocking/Waked` 不泄漏、遇到即 panic | 减少一次性删除/重命名的改动面，同时保证调度器边界 |
-| `state`/`set_state` | 加锁，返回旧状态 | 作为调度器原语；OS 代码不调用；锁内语义待 Q-004 | 状态由调度器设置 |
+| `state`/`set_state` | 加锁，返回旧状态 | 作为调度器原语；调用方必须持 `state_lock`；访问器自身不加锁；OS 代码不调用 | 状态由调度器设置；状态锁是唯一同步点 |
 | `set_action` | 无 | 作为调度器原语；OS 代码不调用；默认 `JustBlock` | action 由调度器 API 设置 |
-| `state_lock_acquire/release` | 无（只有 `state_lock_manual`） | 返回/释放 token；锁内读写方案待 Q-004 | 调度器需要在锁内完成“检查通知 + 入队” |
+| `state_lock_acquire/release` | 无（只有 `state_lock_manual`） | 返回/释放 token；独立不可重入锁；`state`/`set_state`/`set_action` 自身不加锁 | 调度器在锁内完成“检查通知 + 入队”；访问器不做同步 |
 | `priority` | 恒 `0` | 从 `sched_status.priority` clamp 到 `[HIGHEST, LOWEST]` | 目标按优先级选择；OS 已有调度状态 |
 | `is_coroutine` | `!have_stack_ctx()` | 删除，改用 `context_type` | `bool` 无法表达 trap |
 | `restore_context` | 通用恢复 | 拆为 `restore_thread_context`/`restore_trap_context` | 避免按 TCB 类型猜是否 `sret` |
@@ -237,8 +235,10 @@ K 的用户 trap 现场保存在 K 的 `StackCtx(CtxType::Interrupt)`，不使�
 | IRQ state | `IrqSave::State` | `usize` | 共享代码不依赖 `kernel_guard`；与 `Irq` 接口一致 |
 | `match_set_state` | 旧 trait 有 | 目标 trait 删除；OS 实现不再保留 | 四态 + action 取代多状态匹配 |
 | 等待队列/定时器 | 置 `Blocking` | 只保存/触发调度器 waker；不设置状态/action | 状态归调度器；避免提前唤醒丢失/重复入队 |
-| `taskctx::wakeup_task` | 直接改状态并 `push_task` | 删除或改为调度器 waker/阻塞队列调用；OS 不再实现唤醒状态机 | 唤醒状态归调度器 |
+| `taskctx::wakeup_task` | 直接改状态并 `push_task` | 删除；OS 等待队列保存调度器 Waker；OS 不再实现唤醒状态机 | 唤醒状态归调度器；Waker 非拥有、需注销 |
 | `task_api::yield_now`/`exit_current` | 置 `Runable`/`Exited` | 调用调度器 API；OS 不置状态/action | 状态/action 由调度器设置 |
+| 线程外部等待 | 只能进 block queue/OS waker | `current_task_waker()` + `park_current()`；Waker 由 OS 等待队列保存 | 线程没有 `poll(cx)`，但不需要调度器停车层（D-007） |
+| K 完成发布 | 无 | 子服务任务调用 `complete_trap(task, is_shadow)` | OS 不直接置 K 状态；A3 |
 | K 的上下文 | `utrap_frame` 或通用上下文 | `StackCtx(CtxType::Interrupt)` | 与 `restore_trap_context`/`TrapInfo::from_task` 一致，避免 K 特判 |
 | 用户任务 | 内核 `TaskInner` + `utrap_frame` | 用户任务库/用户 vtable | 目标用户任务不在内核定义（A5） |
 
@@ -246,11 +246,11 @@ K 的用户 trap 现场保存在 K 的 `StackCtx(CtxType::Interrupt)`，不使�
 
 1. `TaskState` 不立即删除/重命名；`Task::state`/`set_state` 做四态映射，`Blocking/Waked` panic；O7 再清理旧变体。
 2. `TaskInner` 增加 `action: UnsafeCell<SchedAction>`、任务种类、`wake_data: AtomicU64`、IRQ 状态 `AtomicUsize`。
-3. 状态锁实现按 Q-004 定稿；在此之前只保留接口约束，不把“持锁 CPU 重入”写成已定实现。
-4. `taskctx::wakeup_task` 删除或改为调用调度器 waker/阻塞队列；`TaskInner::join` 只注册 waker；`task_api::thread_join` 改用调度器阻塞 API。
-5. `WaitTaskList::prepare_to_wait`、`set_alarm_wakeup` 删除 `set_state(Blocking)`；改为保存调度器 waker。
+3. 状态锁实现为独立不可重入锁 + 无锁访问器；`state()`/`set_state()`/`set_action()` 不再加锁；OS 调用点要审计是否都在锁内（vsched2 Q-076）。
+4. `taskctx::wakeup_task`/OS Waker 删除或改为调度器 Waker；`TaskInner::join` 只注册 Waker；`task_api::thread_join` 用 `current_task_waker` + `park_current`。
+5. `WaitTaskList::prepare_to_wait`、`set_alarm_wakeup` 删除 `set_state(Blocking)`；改为保存调度器 Waker（协程 `cx.waker()`，线程 `current_task_waker()`）。
 6. `thread_yield`/协程让权调用调度器 API；OS 不设置 `TaskState`/`SchedAction`。
-7. 线程等待按 Q-011 选择 block queue 方案；协程等待使用 `poll(cx)` 的 waker。
+7. 线程等待：注册 Waker → 重新检查条件 → `park_current()`；协程等待使用 `poll(cx)` 的 Waker。不把 block queue 当通用停车层。
 8. `restore_from_stack_ctx` 拆成两个函数；`Task::restore_*` 按 `context_type` 调用；`restore_trap_context` 读 `sstatus.SPP` 分支。
 9. `Task::poll` 使用传入 `cx`，删除内部 `waker_from_task`。
 10. K/idle 构造器增加任务种类和独立内核栈；K 的 `dealloc` 不释放槽位；K 的 trap 上下文固定用 `StackCtx(CtxType::Interrupt)`。
@@ -262,7 +262,7 @@ K 的用户 trap 现场保存在 K 的 `StackCtx(CtxType::Interrupt)`，不使�
 |---|---|---|
 | 调度器四态 | `Task::state` 对内核任务 | 只返回 `Ready/Running/Blocked/Exited`；`Blocking/Waked` 触发 panic |
 | OS 不设状态 | 等待/定时/让权/唤醒路径 | 不出现 `set_state`/`set_action`/`push_task` 的 OS 调用；状态由调度器设置 |
-| 状态锁内读写 | 待 Q-004 | 定稿后再补测试；当前不做“已支持重入”的断言 |
+| 状态锁内读写 | `state_lock_acquire` 后调用 `state()`/`set_state()`/`set_action()` | 不死锁、不加锁；锁外访问视为 bug；同任务嵌套 acquire 明确 panic |
 | 提前唤醒 | 任务 `Running` 时调度器 waker 唤醒 | 调度器置 `Yield`；OS 不重复入队 |
 | 阻塞唤醒 | 任务 `Blocked` 时调度器 waker 唤醒 | 调度器置 `Ready` 并入队一次 |
 | 上下文类型 | 内核线程/协程/trap、K、idle | `Thread`/`Coroutine`/`Trap`；`utrap_frame` 不参与 |
@@ -271,20 +271,20 @@ K 的用户 trap 现场保存在 K 的 `StackCtx(CtxType::Interrupt)`，不使�
 | priority | 不同 `sched_status.priority`、越界值 | clamp 到 `[HIGHEST, LOWEST]`；K/idle 为最低 |
 | wake data | 接收方写 `u64`，任务读取 | 单次原子写可见；无撕裂 |
 | K 状态 | `Blocked → Ready → Running` | K 不入就绪队列，重复完成不重复恢复 |
-| 等待队列 waker | 协程等待队列 notify | 调用调度器 waker；不设置状态 |
+| 等待队列 waker | 协程等待队列 notify | 调用调度器 Waker；不设置状态 |
+| 线程外部等待 | `current_task_waker` + `park_current` | 线程 `Blocked` 后被 `wake`；提前唤醒不丢失；不进入 block queue |
 | 多核 | 4 核并发唤醒/让权 | 不丢失、不重复入队 |
 | 回归 | `coroutine_test`/`thread_test` | S1 同步点通过 |
 
 ## 未决/风险
 
-1. **Q-004（状态锁内读写）**：vsched2 在 `state_lock` 内调用 `state()`/`set_state()` 时 OS 如何实现尚未决定；候选包括持锁 CPU 重入、状态/action 打包、或调整接口。定稿前不把任何方案写成不变量。
-2. **Q-011（OS 等待队列/阻塞队列）**：不能全部替换为 vsched2 block queue；线程等待如何映射、是否新增通用唤醒 API 仍待讨论。
-3. **调度器 waker 的生命周期**：OS 等待队列/定时器保存的 waker 指向调度器任务；任务退出/队列销毁时必须取消，避免悬垂唤醒。
-4. **旧 `taskctx::wakeup_task` 调用点**：`signal.rs` 等仍有直接调用；A5 前必须区分内核任务/用户任务，不能继续用旧状态机。
-5. **priority 方向**：OS 现有 `SchedStatus.priority` 的 syscall 语义与 vsched2 “0 最高”可能相反；A2 只定义内核任务直接使用该字段，用户可见策略映射在 A5/后续切片显式转换。
-6. **K 的 TCB/栈**：K 使用独立内核栈和 `StackCtx`；A3 决定构造器和生命周期，`run_shadow_task` 的 `current_stack` 交接要单独验证。
-7. **`sstatus.SPP`**：trap frame 的 `sstatus` 必须来自 trap 入口；旧 `TrapFrame::init_user_context` 构造的帧不能用于 K。
-8. **旧用户任务路径**：`TaskInner::new_user`/`utrap_frame` 在 A5 前仍可能存在；B1 要逐个检查内核 vtable 调用点，避免误恢复。
+1. **状态锁调用点审计**：契约要求所有 `state`/`set_state`/`set_action` 都在状态锁内；OS 旧代码仍有锁外调用，B1 要逐项审计（对应 vsched2 Q-076）。
+2. **Waker 生命周期**：OS 等待队列/定时器保存的 Waker 指向调度器任务；任务退出/队列销毁前必须注销，避免悬垂唤醒；同一阻塞周期只支持一个 Waker。
+3. **旧 `taskctx::wakeup_task` 调用点**：`signal.rs` 等仍有直接调用；A5 前必须区分内核任务/用户任务，不能继续用旧状态机。
+4. **priority 方向**：OS 现有 `SchedStatus.priority` 的 syscall 语义与 vsched2 “0 最高”可能相反；A2 只定义内核任务直接使用该字段，用户可见策略映射在 A5/后续切片显式转换。
+5. **K 的 TCB/栈**：K 使用独立内核栈和 `StackCtx`；A3 决定构造器和生命周期，`run_shadow_task` 的 `current_stack` 交接要单独验证。
+6. **`sstatus.SPP`**：trap frame 的 `sstatus` 必须来自 trap 入口；旧 `TrapFrame::init_user_context` 构造的帧不能用于 K。
+7. **旧用户任务路径**：`TaskInner::new_user`/`utrap_frame` 在 A5 前仍可能存在；B1 要逐个检查内核 vtable 调用点，避免误恢复。
 
 ## 相关文档
 
@@ -295,4 +295,5 @@ K 的用户 trap 现场保存在 K 的 `StackCtx(CtxType::Interrupt)`，不使�
 - [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md)
 - [vsched2 调度循环设计](../../../../vsched2/doc/design/scheduling-loop/design.md)
 - [vsched2 阻塞队列实现](../../../../vsched2/src/block_and_wake/block_queue.rs)
+- [D-007：线程外部等待采用 Waker + park_current](../../../../vsched2/doc/decisions/0007-thread-external-wake.md)
 - [问题台账](../../questions.md)

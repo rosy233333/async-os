@@ -114,7 +114,7 @@ vsched2 commit (pin) + toolchain + CPU_NUM
 | 生成方式 | 旧 `vdso_output` 可被手工保留/修改 | 只通过 `vdso_builder` 从 pin 的 vsched2 生成；记录 stamp | 旧生成物已与 `interface.rs` 不一致 |
 | `init_vtable_Task` | 14 个参数，含 `match_set_state`/`is_coroutine`/`restore_context` | 按目标 `Task` 方法集合生成，含 `set_action`/`state_lock_*`/`context_type`/`restore_thread_context`/`restore_trap_context`/`set_wake_data` | 方法增删会改变参数个数和偏移；手改不可维护 |
 | `init_vtable_Context` | 3 个参数，含 `into_user_context` | 2 个参数（`into_kernel`/`into_user`） | `into_user_context` 删除 |
-| `init_vtable_TrapInfo` | 4 个参数，含 `new_handler` | 3 个参数（`from_task`/`handle`/`dealloc`），另加 `register_trap_handler` 入口 | handler 改由 OS 创建并登记 |
+| `init_vtable_TrapInfo` | 4 个参数，含 `new_handler` | 3 个参数（`from_task`/`handle`/`dealloc`），另加 `register_trap_handler` 与 `complete_trap` API | handler 改由 OS 创建并登记；子服务任务通过 `complete_trap` 发布 |
 | `Irq` | 无 | 新增 `init_vtable_Irq`（`disable`/`restore`） | 共享代码不能按编译目标依赖 `kernel_guard` |
 | 入口符号 | 无 `raw_uschedule` | 生成 `raw_uschedule`；保留 `raw_trap_entry`/`raw_thread_entry`/`raw_run_task`/`raw_kschedule` | 目标 `into_user`/`uschedule` 路径需要 |
 | K/idle | 无接口 | 生成 `current_shadow_task`/`register_idle_task` 等入口 | OS trap 入口和 idle 创建需要 |
@@ -167,7 +167,7 @@ gen-vdso.sh (pin + CPU_NUM/SMP)
 |---|---|---|
 | 单轮生效 | 生成后只跑一次 cargo，使用的就是新 wrapper/.so | 删除 `vdso_output`，运行 `scripts/gen-vdso.sh`，再跑一次 `make`；确认 `libvsched2`/`vdso` 被重新编译、vtable 参数与 `interface.rs` 一致 |
 | 生成可重复 | 从 pin 的 commit 可重复生成 | 重复运行脚本，stamp/符号表不变 |
-| 符号/vtable 对齐 | 没有旧 `is_coroutine`/`restore_context`/`match_set_state`/`new_handler`/`into_user_context`；有 `Irq`/`raw_uschedule`/`register_*`/`current_shadow_task` | 对照 `../vsched2/src/interface.rs`、`vdso_version.map`、`api.rs` 的参数个数 |
+| 符号/vtable 对齐 | 没有旧 `is_coroutine`/`restore_context`/`match_set_state`/`new_handler`/`into_user_context`；有 `Irq`/`raw_uschedule`/`register_*`/`current_shadow_task`/`complete_trap`/`current_task_waker`/`park_current` | 对照 `../vsched2/src/interface.rs`、`vdso_version.map`、`api.rs` 的参数个数 |
 | 无脚本构建 | 避免静默使用旧产物 | 删除/改 stamp 后直接 `cargo build -p trampoline`，build.rs 必须失败并提示运行生成脚本 |
 | 内核初始化 | 所有内核 vtable 非空，启动到第一个任务 | `SMP=1 CPU_NUM=1 make run A=apps/coroutine_test` |
 | 用户初始化 | `init_vdso_vtable(base)` 后 `SMP::cpu_id` 等用户实现可调用；不调用内核函数 | A5 落地后的用户 smoke 测例 |

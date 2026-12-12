@@ -46,13 +46,13 @@ O0 必须先做，否则旧 wrapper 的函数偏移和 vtable 参数会与新 vs
 |---|---|
 | 文件 | `modules/trampoline/src/vsched2/mod.rs`、`modules/taskctx/src/task.rs`、`modules/taskctx/src/lib.rs`、`modules/task_api/src/*`、`modules/executor/src/*` |
 | 现状 | `Task` 实现有 `Blocking`、`Waked`、`is_coroutine`、无参 `poll`、通用 `restore_context`；没有 `set_action`、`context_type`、`restore_thread_context`/`restore_trap_context`、`set_wake_data`、`state_lock_acquire/release`、`set/get_irq_state`；`is_kernel` 恒为 `true`；`priority` 恒为 `0` |
-| 目标 | 按目标 `Task` trait 补齐；`TaskState` 内部不再把 `Blocking` 暴露给调度器；用 `SchedAction` 表达 block/yield/exit；等待队列/定时器改用 action；`context_type` 返回 `Thread`/`Coroutine`/`Trap`；`restore_thread_context`/`restore_trap_context` 分离；`poll(&self, cx)` 使用传入 `cx` |
-| 子项 | 1. `TaskInner` 增加 action 字段和 get/set；2. `context_type` 由 `StackCtx`/`utrap_frame`/K 类型决定；3. `restore_trap_context` 根据保存的 `sstatus.SPP` 选择 `user_return` 或 `preempt_return`；4. `is_kernel` 用任务创建类型而非恒 true；5. `set_wake_data` 增加 TCB `u64` 字段；6. IRQ state 用 `usize` |
+| 目标 | 按目标 `Task` trait 补齐；`TaskState` 内部不再把 `Blocking` 暴露给调度器；用 `SchedAction` 表达 block/yield/exit；等待队列/定时器改用调度器 Waker（协程 `poll(cx)`，线程 `current_task_waker`/`park_current`）；`context_type` 返回 `Thread`/`Coroutine`/`Trap`；`restore_thread_context`/`restore_trap_context` 分离；`poll(&self, cx)` 使用传入 `cx` |
+| 子项 | 1. `TaskInner` 增加 action 字段和 get/set；2. `context_type` 由 `StackCtx`/K 类型决定；`utrap_frame` 不参与；3. `restore_trap_context` 根据保存的 `sstatus.SPP` 选择 `user_return` 或 `preempt_return`；4. `is_kernel` 用任务创建类型而非恒 true；5. `set_wake_data` 增加 TCB `u64` 字段；6. IRQ state 用 `usize` |
 | 理由 | 旧状态机与目标调度器的状态/action 语义不一致；不改会在 `set_state(Blocking)`、`is_coroutine`、`poll` 签名处直接编译失败或运行错误 |
 | 验证 | Task 接口契约测试；协程/线程 yield/block/exit；多核阻塞唤醒；`is_kernel` 对内核、用户、K、idle 分别正确 |
 | 依赖 | O0 |
 
-**注意**：不能在 `Task::state` 里把 `Blocking` 简单映射成 `Ready` 就算完成。目标调度器依赖 `set_action` 在“尚未阻塞”时正确处理提前唤醒；OS 的 `WaitTaskList`/`timers`/`wakeup_task` 要一起改。
+**注意**：不能在 `Task::state` 里把 `Blocking` 简单映射成 `Ready` 就算完成。目标调度器依赖 `set_action` 在“尚未阻塞”时正确处理提前唤醒；OS 的 `WaitTaskList`/`timers`/`wakeup_task` 要一起改为调度器 Waker；线程等待用 `current_task_waker` + `park_current`。
 
 ## O2：trap 入口与 per-CPU K
 
@@ -72,7 +72,7 @@ O0 必须先做，否则旧 wrapper 的函数偏移和 vtable 参数会与新 vs
 |---|---|
 | 文件 | `modules/trampoline/src/vsched2/mod.rs`、`modules/trampoline/src/init_api.rs`、`modules/executor/src/*` |
 | 现状 | `TrapInfo::new_handler` 动态 `KERNEL_EXECUTOR.new_ktask`；`TrapInfo::handle` 用 `block_on(vsched2_trap_handle)`，会阻塞；没有 boot 时每 CPU 一个 handler 的固定池 |
-| 目标 | 启动阶段每 CPU 创建一个 handler（固定队列 cpuid，不阻塞，循环取 TrapInfo）；`TrapInfo::handle(...) -> isize`：`0` 未委派/handler 唤醒，`1` 已委派/子服务任务唤醒，`-1` 失败暂时 panic；耗时/阻塞/跨 vspace 由 `handle` 创建子服务任务；子服务任务只处理一条 TrapInfo，不访问 `TrapWaitQueue`，可阻塞/中断，从创建起属于目标 vspace，不在任务内切换 vspace，可以在一个 vspace 中创建属于另一个 vspace 的子服务任务 |
+| 目标 | 启动阶段每 CPU 创建一个 handler（固定队列 cpuid，不阻塞，循环取 TrapInfo）；`TrapInfo::handle(task, is_shadow) -> isize`：`0` 未委派/handler 唤醒，`1` 已委派/子服务任务调用 `complete_trap`，`-1` 失败暂时 panic；耗时/阻塞/跨 vspace 由 `handle` 创建子服务任务；子服务任务只处理一条 TrapInfo，不访问 `TrapWaitQueue`，可阻塞/中断，从创建起属于目标 vspace，不在任务内切换 vspace，可以在一个 vspace 中创建属于另一个 vspace 的子服务任务 |
 | 子项 | 1. `init_vsched2` 为每个 CPU 创建 handler；2. `TrapInfo::handle` 不 `block_on`，改为 inline 或 spawn 子服务任务；3. 子服务任务持有 TrapFrame/TrapInfo 的拷贝或所有权；4. handler/任务的 CPU 亲和性（`TaskInner.cpu_set`） |
 | 理由 | 目标 I-02/I-13：handler 不阻塞；阻塞/跨 vspace 必须移出 handler，否则 trap 队列会卡住 |
 | 验证 | 简单系统调用 inline；缺页/阻塞在子服务任务；跨 vspace trap 由目标 vspace 子服务任务处理；handler 数量 = CPU 数 |
