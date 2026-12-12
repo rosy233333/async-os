@@ -245,7 +245,7 @@ Q-011 的结论（vsched2 D-007/Q-077，`244a29c`）：
 ## OS 内部改动（供 B1 使用，不是实施步骤）
 
 1. `TaskState` 不立即删除/重命名；`Task::state`/`set_state` 做四态映射，`Blocking/Waked` panic；O7 再清理旧变体。
-2. `TaskInner` 增加 `action: UnsafeCell<SchedAction>`、任务种类、`wake_data: AtomicU64`、IRQ 状态 `AtomicUsize`。
+2. `TaskInner` 增加 `action: UnsafeCell<SchedAction>`、任务创建标记（K/idle 不要求独立枚举）、`wake_data: AtomicU64`、IRQ 状态 `AtomicUsize`。
 3. 状态锁实现为独立不可重入锁 + 无锁访问器；`state()`/`set_state()`/`set_action()` 不再加锁；OS 调用点要审计是否都在锁内（vsched2 Q-076）。
 4. `taskctx::wakeup_task`/OS Waker 删除或改为调度器 Waker；`TaskInner::join` 只注册 Waker；`task_api::thread_join` 用 `current_task_waker` + `park_current`。
 5. `WaitTaskList::prepare_to_wait`、`set_alarm_wakeup` 删除 `set_state(Blocking)`；改为保存调度器 Waker（协程 `cx.waker()`，线程 `current_task_waker()`）。
@@ -253,7 +253,7 @@ Q-011 的结论（vsched2 D-007/Q-077，`244a29c`）：
 7. 线程等待：注册 Waker → 重新检查条件 → `park_current()`；协程等待使用 `poll(cx)` 的 Waker。不把 block queue 当通用停车层。
 8. `restore_from_stack_ctx` 拆成两个函数；`Task::restore_*` 按 `context_type` 调用；`restore_trap_context` 读 `sstatus.SPP` 分支。
 9. `Task::poll` 使用传入 `cx`，删除内部 `waker_from_task`。
-10. K/idle 构造器增加任务种类和独立内核栈；K 的 `dealloc` 不释放槽位；K 的 trap 上下文固定用 `StackCtx(CtxType::Interrupt)`。
+10. K/idle 不新增独立任务种类（逻辑角色由登记表达）；K 使用独立内核栈；K 的 `dealloc` 不释放槽位；K 的 trap 上下文固定用 `StackCtx(CtxType::Interrupt)`。
 11. `TaskInner::new_user`/`utrap_frame` 的用户任务路径在 A5 前保留但不得进入内核 vtable；B1 列出所有调用点，O5 清理。
 
 ## 验证

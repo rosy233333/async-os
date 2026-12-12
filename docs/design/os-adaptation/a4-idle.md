@@ -121,7 +121,7 @@ loop {
 ### 主核初始化
 
 1. `executor::init`（`vdso::init`、vtable）→ `init_vsched2` → `kernel_init_main`；
-2. OS 创建本 CPU idle：`TaskInner::new_kthread`（A3 的内核线程构造器）+ 独立内核栈 + idle 入口；
+2. OS 创建本 CPU idle：使用 A3 的函数入口任务构造器（`idle_entry` + 独立内核栈）；
 3. 设置 pid=0、种类 `Idle`、优先级 `LOWEST_PRIORITY`、IRQ state 为开中断；
 4. `register_idle_task(0, idle)`；失败则 panic；
 5. 创建/登记 handler、K（A3）后，再开中断。
@@ -163,8 +163,8 @@ loop {
 | idle 创建 | 无 | OS 用 `api::idle_entry() -> !` + 独立内核栈创建 idle Task | OS 拥有 TCB/栈，调度器只管理选择 |
 | idle 登记 | 无 | `register_idle_task(cpu_id, task) -> bool` | 调度器保存 per-CPU 指针；只在内核设置 |
 | idle 入口 | 无 | `api::idle_entry() -> !`（`pub extern "C"`，内含 `wfi` 循环；Q-074） | 入口逻辑属于调度模块；OS 不重复实现 |
-| `Task` 种类 | 无 `Idle` | OS 内部 `TaskKind::Idle`；`is_kernel=true`、pid=0、priority 最低 | 与 K/内核/用户任务区分 |
-| 内核线程构造 | 只有协程构造 | 新增 `new_kthread`（A3） | idle 需要函数入口 + 独立栈 |
+| `Task` 种类 | 无 `Idle` | 不新增 `Idle` 变体；idle 是逻辑角色，由 `register_idle_task` 的 per-CPU 登记表达；`is_kernel=true`、pid=0、priority 最低 | 与 K 一样不依赖代码种类 |
+| 任务构造 | 只有协程构造 | 使用 A3 的函数入口任务构造器（idle 入口 + 独立栈） | idle 需要函数入口 + 独立栈；handler 可用协程 |
 | trap 对 idle | 普通内核任务处理 | idle `Ready` 不入队、`TrapItem.task=None` | 避免 idle 进入就绪队列/被当作普通任务唤醒 |
 | 初始化顺序 | 只创建 init task | 主/次核在开中断前创建并登记 idle | 避免第一次无任务时没有 idle |
 

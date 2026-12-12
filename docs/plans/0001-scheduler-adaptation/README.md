@@ -68,7 +68,7 @@ applies_to:
 | [设计索引](../../design/os-adaptation/README.md) | A1–A7 设计文档入口与状态 | draft |
 | [A1：vDSO 生成与 vtable ABI](../../design/os-adaptation/a1-vdso-abi.md) | 生成物、两套 vtable、入口与 VVAR | draft（Q-006 已关闭） |
 | [A2：Task、状态与 action](../../design/os-adaptation/a2-task-state-action.md) | 四态/action、状态锁、用户/线程 Waker、priority | draft（Q-004/Q-011 已关闭） |
-| [A3：trap 入口、K 与 handler](../../design/os-adaptation/a3-trap-k-handler.md) | trap 分类、K、handler、子服务任务 | draft（Q-001/Q-002/Q-010 已关闭） |
+| [A3：trap 入口、K 与 handler](../../design/os-adaptation/a3-trap-k-handler.md) | trap 分类、K、handler、子服务任务 | draft（Q-012） |
 | [A4：idle](../../design/os-adaptation/a4-idle.md) | idle 创建/登记/选择/中断 | draft（Q-008 已关闭） |
 | [问题台账](../../questions.md) | 未决/有倾向的问题 | — |
 | [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) | vsched2 侧的接口/ABI 义务（唯一来源） | draft |
@@ -83,7 +83,7 @@ applies_to:
 |---|---|---|---|---|---|
 | A1 | vDSO 生成、两套 vtable、入口 ABI、VVAR 映射 | [a1-vdso-abi.md](../../design/os-adaptation/a1-vdso-abi.md) | 生成链可复现；初始化点/入口/映射有唯一约定 | — | draft（Q-006 已关闭） |
 | A2 | Task 四态/action、状态锁、用户/线程 Waker、priority | [a2-task-state-action.md](../../design/os-adaptation/a2-task-state-action.md) | 旧→新→理由完整；内核/K/idle 的判定明确 | A1 | draft（Q-004/Q-011 已关闭） |
-| A3 | trap 入口、per-CPU K、handler/子服务任务 | [a3-trap-k-handler.md](../../design/os-adaptation/a3-trap-k-handler.md) | 入口参数、K 所有权、handler 创建/登记、生命周期明确 | A1、A2 | draft（Q-001/Q-002/Q-010 已关闭） |
+| A3 | trap 入口、per-CPU K、handler/子服务任务 | [a3-trap-k-handler.md](../../design/os-adaptation/a3-trap-k-handler.md) | 入口参数、K 所有权、handler 创建/登记、生命周期明确 | A1、A2 | draft（Q-012） |
 | A4 | idle 创建、登记、选择与 trap | [a4-idle.md](../../design/os-adaptation/a4-idle.md) | 只在内核设置；入口/栈/状态/中断约定明确 | A1–A3 | draft（Q-008 已关闭） |
 | A5 | 用户态调度器、用户 vtable、`into_user`/`into_kernel` | `a5-user-scheduler-context.md` | 每进程一个用户 Scheduler；不替内核选进程 | A1、A2、A3 | 未开始 |
 | A6 | VVAR 接收队列、跨进程唤醒、进程生命周期 | `a6-receive-queue-ipc.md` | 布局/容量/失败语义/优先级/清理明确 | A1、A2、A5 | 未开始 |
@@ -190,8 +190,9 @@ applies_to:
 | `vdso_output` 被 gitignore，干净检出无法解析 path 依赖 | 新环境无法构建 | O0 增加 bootstrap（A1 设计）；CI/文档固定命令 |
 | 生成仍留在 `vdso/build.rs` | Cargo 先编译 path 依赖，同一轮构建使用旧 wrapper，需要二次构建 | 生成移到独立脚本；`build.rs` 只校验；构建入口先跑脚本 |
 | `SMP` 与 `CPU_NUM` 不成对 | vsched2 编译期数组大小与 OS CPU 数不一致 | 生成脚本显式要求 `CPU_NUM`；构建入口检查 |
-| 状态锁重入 | `state()` 在 `state_lock_acquire` 内被调用时死锁 | A2 规定持锁 CPU 标记与无重入获取规则；测试覆盖 |
-| 提前唤醒 | 丢失唤醒或重复入队 | A2 规定 Running→action、Blocked→Ready+push；S1 测试 |
+| 状态锁调用点 | 锁外访问 `state`/`set_state`/`set_action`，或嵌套获取 | A2 规定访问器不加锁、锁不可重入；OS 调用点按 vsched2 Q-076 审计 |
+| 提前唤醒 | 丢失唤醒或重复入队 | 调度器 Waker 处理 Running→Yield、Blocked→Ready；OS 等待队列只注册 Waker；S1 测试 |
+| handler 内创建子服务任务阻塞 | 任务创建路径的分配器/`sync::Mutex`/队列锁可能换出 handler | Q-012：无等待构造或移出 handler；A3 分析 |
 | K/用户任务混用内核 vtable | 用错恢复路径、覆盖用户状态 | A2/A3 明确内核 vtable 的适用范围；B1 检查调用点 |
 | 旧测试二进制误导 | 误以为新路径已覆盖 | A7 明确保留/删除；B4 重建测例 |
 
@@ -199,7 +200,7 @@ applies_to:
 
 - 当前所在：阶段 A。A1–A4 已建立设计初稿（`draft`）；A5–A7 未开始；B/C 未开始。
 - Q-001、Q-002、Q-008、Q-010 已由 vsched2 `884115f`–`8181e14` 的 Q-072/Q-075/Q-078/Q-074/Q-073 关闭；Q-004、Q-006、Q-011 已关闭。A1–A4 保持 `draft` 等待整篇评审。
-- 仍需在 A2/A5/A6/A7 收敛的有 Q-003（用户 bootstrap）、Q-005（priority 映射）、Q-009（旧测试二进制），见 [问题台账](../../questions.md)。Q-004（状态锁）与 Q-011（等待队列/Waker）已关闭。
+- 仍需收敛的有 Q-003（用户 bootstrap）、Q-005（priority 映射）、Q-009（旧测试二进制）、Q-012（handler 内子服务任务构造阻塞），见 [问题台账](../../questions.md)。Q-004（状态锁）与 Q-011（等待队列/Waker）已关闭。
 - 实现不在当前阶段：O0 需要 vsched2 C1/C2 的代码和接口 tag，当前 vsched2 只有 C0 设计结论。
 - 现有分析文档（`current-state.md`/`required-changes.md`/`test-plan.md`）是初步材料，基线早于 vsched2 C0；与契约冲突处（如 `trap_entry` 参数、idle 入口）以 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 A 设计为准，B 阶段会重新产出。
 - 本计划保持 `draft`，不写 C 实现步骤。
