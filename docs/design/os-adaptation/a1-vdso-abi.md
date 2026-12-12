@@ -11,11 +11,11 @@ applies_to:
 
 # A1：vDSO 生成与 vtable ABI
 
-> 目标设计，不是现状。`Task`/`Context`/`TrapInfo`/`Irq` 的签名以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 为准；本文只决定 OS 侧如何生成、初始化、校验和映射。设计基线为 vsched2 `merge-18`/`5e50625`。
+> 目标设计，不是现状。`Task`/`Context`/`TrapInfo`/`Irq` 的签名以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 为准；本文只决定 OS 侧如何生成、初始化、校验和映射。设计基线为 vsched2 `merge-18`/`5e50625`。Q-006 已关闭：采用独立生成脚本，在 `cargo build` 之前生成，`vdso/build.rs` 只校验。
 
 ## 问题/目标/非目标
 
-**问题**：async-os 通过 `vdso/build.rs` 从 vsched2 生成 `libvsched2.so` 和 `libvsched2` wrapper，wrapper 的 vtable 字段与函数偏移是生成的。目标接口新增/删除了方法，旧 wrapper 仍按旧参数个数和旧符号表工作；生成目录 `vdso_output` 又被 gitignore，干净检出和不同开发者机器上的生成物可能不一致。只要生成物与契约不一致，OS 可能编译通过但调用错误的函数指针。
+**问题**：async-os 通过 `vdso/build.rs` 从 vsched2 生成 `libvsched2.so` 和 `libvsched2` wrapper，wrapper 的 vtable 字段与函数偏移是生成的。目标接口新增/删除了方法，旧 wrapper 仍按旧参数个数和旧符号表工作；生成目录 `vdso_output` 又被 gitignore，干净检出和不同开发者机器上的生成物可能不一致。只要生成物与契约不一致，OS 可能编译通过但调用错误的函数指针。更严重的是，当前生成放在 `vdso/build.rs` 中：Cargo 在运行 build.rs 前已经解析并编译了 `vdso` 的 path 依赖 `libvsched2`，build.rs 生成的新 wrapper/.so 对同一轮构建无效，必须连续构建两次；多开发者环境和干净检出下更容易出现“构建成功但用的是旧版”。
 
 **目标**：
 
@@ -23,6 +23,7 @@ applies_to:
 - 明确内核态/用户态两套 vtable 的初始化者、初始化时机和注册范围；
 - 明确 `raw_trap_entry`/`raw_thread_entry`/`raw_run_task`/`raw_kschedule`/`raw_uschedule` 的入口约定；
 - 明确 VVAR 大小、接收队列位置和映射上限的 OS 侧责任；
+- 生成在 `cargo build` 之前完成，使一次构建就能使用新的 wrapper/.so；`vdso/build.rs` 只做校验，不再生成；
 - 给出 O0 的验证方法，使“重新生成”不是手工操作。
 
 **非目标**：
@@ -36,7 +37,7 @@ applies_to:
 
 | 位置 | 事实 |
 |---|---|
-| `vdso/build.rs:4-11` | 从 `../../vsched2` 生成，`out_dir="../vdso_output"`，工具链 `nightly-2026-05-26`，feature `vdso_only`；没有设置 `CPU_NUM` |
+| `vdso/build.rs:4-11` | 从 `../../vsched2` 生成，`out_dir="../vdso_output"`，工具链 `nightly-2026-05-26`，feature `vdso_only`。核心数必须由编译时的命令行/环境提供：async-os 用 `SMP`，vsched2 的构建用 `CPU_NUM`；async-os 的构建流程会把 `CPU_NUM` 传给调度器构建，build.rs 本身不设置 `CPU_NUM` |
 | `.gitignore:8` | 整个 `vdso_output` 被忽略；干净检出没有 `libvsched2` 路径依赖 |
 | `vdso_output/libvsched2/Cargo.toml:6` | 生成结果写死了绝对路径 `/home/rosy/桌面/vsched2` |
 | `vdso_output/libvsched2/src/api.rs:6-32` | 旧 `VdsoVTable`：有 `trap_handler`/`push_task_into_process`，没有 `init_vtable_Irq`、`raw_uschedule`、`register_trap_handler`、`register_idle_task`、`current_shadow_task` |
@@ -85,7 +86,7 @@ vsched2 commit (pin) + toolchain + CPU_NUM
 - **I-05 入口只经 vtable**：OS 通过 `VDSO_VTABLE.raw_*` 进入调度模块，不直接链接 `.so` 符号；`raw_trap_entry` 的参数 1 为 trap 类型（0/1/2），参数 2 为 trap 后特权级（1 用户/0 内核）。
 - **I-06 不新增 `from_user`**：用户态发生的内核态 trap 与内核态 trap 的区分由 `trap_entry` 读取更新前的 `IN_KERNEL` 完成；OS 侧不引入额外参数。
 - **I-07 VVAR 由 `VvarData` 决定**：内核 `.vvar`、wrapper `VVAR_SIZE`、映射大小都从同一个 `size_of::<VvarData>()` 推导；新增接收队列后不写死页数。
-- **I-08 VVAR 是跨地址空间共享区**：`RECEIVE_QUEUES` 按 pid 索引，进程私有调度数据（用户 Scheduler/用户栈池）在可写私有段，不放进共享 VVAR。
+- **I-08 VVAR 是跨地址空间共享区**：`RECEIVE_QUEUES` 在 VVAR 中按 pid 索引，进程私有调度数据（用户 Scheduler/用户栈池）在可写私有段，不放进共享 VVAR。
 - **I-09 K/内核私有数据不进 VVAR**：`current_shadow_task()` 返回内核私有指针；用户 vtable 不注册、不访问 K、内核调度器和内核栈池。
 
 ## 初始化时序
@@ -125,37 +126,64 @@ vsched2 commit (pin) + toolchain + CPU_NUM
 
 ## 构建与验证
 
-### 生成入口（O0 实现）
+### 生成入口（O0 实现，Q-006 已关闭）
 
-建议新增 `scripts/gen-vdso.sh`（或 make target），职责固定：
+采用独立生成脚本 `scripts/gen-vdso.sh`（或等价的 `cargo xtask`），在 `cargo build` **之前**运行；`vdso/build.rs` 改为只校验，不再生成。脚本职责：
 
-1. 读取并校验 `VSCHED2_COMMIT`（默认取当前 `../vsched2` HEAD；发布时必须等于接口 tag）；
-2. 要求显式提供 `CPU_NUM`，并与 OS 的 `SMP` 成对；
+1. 校验 `../vsched2` 工作区干净，读取并校验 `VSCHED2_COMMIT`（默认取当前 HEAD；发布时必须等于接口 tag），并记录到 stamp；
+2. 要求 `CPU_NUM` 与 OS 的 `SMP` 成对；async-os 的 `SMP` 和调度器的 `CPU_NUM` 都必须显式或从构建环境取得；
 3. 在 `../vdso_builder` 运行生成器；
 4. 把生成 `libvsched2/Cargo.toml` 中写死的绝对路径改成相对路径（或推动生成器支持相对路径）；
 5. 写入 `vdso_output/VDSO_STAMP`（commit、`CPU_NUM`、toolchain）；
 6. 对比 `vdso_version.map` 与目标入口/`init_vtable_*` 集合，缺项直接失败；
 7. 不把生成物加入 git；干净检出的 README/Makefile 必须先跑该脚本。
 
+### 为什么 build.rs 里生成需要两次构建
+
+Cargo 先解析/编译 `vdso` 的 path 依赖 `libvsched2`，再运行 `vdso/build.rs`。build.rs 生成的新 wrapper/.so 对已经编译的依赖无效，只能下一轮生效；这不是缓存偶发问题，而是依赖顺序决定的。
+
+改为独立脚本后，顺序变成：
+
+```text
+gen-vdso.sh (pin + CPU_NUM/SMP)
+  → vdso_output/{libvsched2, libvsched2.so, VDSO_STAMP}
+  → cargo build
+      → libvsched2（重新读取生成物）
+      → vdso build.rs（只校验）
+      → vdso（include 新的 .so）
+```
+
+新一轮 cargo 会重新读取 path 依赖并重编译 `libvsched2`/`vdso`，因此一次 async-os 构建即可（脚本内部的 vsched2 构建不计入）。成立条件：
+
+- `vdso/build.rs` 只校验 stamp/产物，不生成；保留生成会与脚本竞争，仍可能一轮旧一轮新；
+- 构建入口（Makefile/CI/README）总是先跑脚本；
+- 直接 `cargo build` 且产物目录缺失时，Cargo 会在解析 path 依赖时失败；stamp 不匹配时 build.rs 明确报错并提示运行脚本，不能静默使用旧产物；
+- build.rs 对 `.so` 和 wrapper 发 `cargo:rerun-if-changed`，保证 `.so` 变化时 `vdso` 重新编译；
+- 脚本按 commit/`CPU_NUM`/toolchain/stamp 幂等，避免每次全量生成。
+
 ### 验证项
 
 | 测试 | 目的 | 方式 |
 |---|---|---|
-| 生成成功 | 从 pin 的 commit 可重复生成 | 删除 `vdso_output` 后运行生成脚本，记录 stamp |
+| 单轮生效 | 生成后只跑一次 cargo，使用的就是新 wrapper/.so | 删除 `vdso_output`，运行 `scripts/gen-vdso.sh`，再跑一次 `make`；确认 `libvsched2`/`vdso` 被重新编译、vtable 参数与 `interface.rs` 一致 |
+| 生成可重复 | 从 pin 的 commit 可重复生成 | 重复运行脚本，stamp/符号表不变 |
 | 符号/vtable 对齐 | 没有旧 `is_coroutine`/`restore_context`/`match_set_state`/`new_handler`/`into_user_context`；有 `Irq`/`raw_uschedule`/`register_*`/`current_shadow_task` | 对照 `../vsched2/src/interface.rs`、`vdso_version.map`、`api.rs` 的参数个数 |
+| 无脚本构建 | 避免静默使用旧产物 | 删除/改 stamp 后直接 `cargo build -p trampoline`，build.rs 必须失败并提示运行生成脚本 |
 | 内核初始化 | 所有内核 vtable 非空，启动到第一个任务 | `SMP=1 CPU_NUM=1 make run A=apps/coroutine_test` |
 | 用户初始化 | `init_vdso_vtable(base)` 后 `SMP::cpu_id` 等用户实现可调用；不调用内核函数 | A5 落地后的用户 smoke 测例 |
-| 干净检出 | 新 clone 按文档可生成并编译 | `rm -rf vdso_output && scripts/gen-vdso.sh && cargo check -p trampoline` |
+| 干净检出 | 新 clone 按文档可生成并编译 | `rm -rf vdso_output && SMP=4 CPU_NUM=4 scripts/gen-vdso.sh && SMP=4 CPU_NUM=4 make run` |
 | 多核 | `CPU_NUM=SMP=4` 时数组大小与 OS 一致 | `SMP=4 CPU_NUM=4 make run` |
+| 变更 vsched2 | 换接口 tag/commit 后重新生成 | 修改 `VSCHED2_COMMIT`，脚本重新生成，单次构建后符号表与旧版不同 |
 
 ## 未决/风险
 
 1. **vsched2 代码尚未到目标接口**：C1/C2 未实现，当前只能按契约写设计；S0 的 O0 至少等 C1/C2 合入并打接口 tag，C6–C9 改变 `Context`/`TrapInfo`/K/idle 入口时再生成一次。
 2. **生成器写绝对路径**：`libvsched2/Cargo.toml` 当前是 `/home/rosy/桌面/vsched2`；脚本要修正，或推动生成器输出相对路径。
-3. **`vdso_output` 被忽略**：干净检出无法解析 path 依赖；生成脚本必须成为构建前置，不能假设目录存在。
+3. **`vdso_output` 被忽略**：干净检出无法解析 path 依赖；生成脚本必须成为构建前置，不能假设目录存在。若构建入口绕过脚本，build.rs 的校验必须失败而不是使用旧产物。
 4. **工具链固定**：`nightly-2026-05-26` 与 vsched2 的构建工具链必须同步；工具链升级要单独验证。
 5. **用户运行时位置**：`vdso/src/vsched2.rs` 是内核 crate 里的空文件，不能作为用户初始化实现；A5 要决定用户运行时 crate 和首次进入用户态的引导方式。
 6. **VVAR 容量**：接收队列按 pid 索引，`PROCESS_NUM=256`、容量 16 时约 70–100 KiB；A6 要用实际 `VvarData` 验证映射上限。
+7. **build.rs 仍生成**：如果保留 `vdso/build.rs` 的生成逻辑，脚本和 build.rs 会竞争，仍可能出现一轮旧一轮新；O0 必须把 build.rs 改为只校验。
 
 ## 相关文档
 

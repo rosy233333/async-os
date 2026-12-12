@@ -6,7 +6,7 @@
 
 | 文档 | 回答什么 | 状态 | 依赖 | 相关计划步骤 |
 |---|---|---|---|---|
-| [a1-vdso-abi.md](a1-vdso-abi.md) | vDSO/wrapper 如何生成，内核/用户两套 vtable 何时由谁初始化，入口与 VVAR 映射约定 | draft | — | A1、O0 |
+| [a1-vdso-abi.md](a1-vdso-abi.md) | vDSO/wrapper 如何生成，内核/用户两套 vtable 何时由谁初始化，入口与 VVAR 映射约定 | draft（Q-006 已关闭） | — | A1、O0 |
 | [a2-task-state-action.md](a2-task-state-action.md) | 内核 `Task` 实现的四态/action、状态锁、上下文类型、priority、wake data | draft | A1 | A2、O1 |
 | [a3-trap-k-handler.md](a3-trap-k-handler.md) | trap 入口、per-CPU K、handler 与子服务任务 | draft（Q-001/Q-002/Q-010 已关闭） | A1、A2 | A3、O2/O3 |
 | [a4-idle.md](a4-idle.md) | per-CPU idle 的创建、登记、选择与中断 | draft（Q-008 已关闭） | A1–A3 | A4、O4 |
