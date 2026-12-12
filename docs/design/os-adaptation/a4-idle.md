@@ -64,6 +64,18 @@ applies_to:
 | 状态 | 运行时 `Running`；被中断时入口置 `Ready` 但不入队；下次被选中时恢复 |
 | 生命周期 | 与 CPU 同生命周期；不退出、不 `dealloc` |
 
+### 为什么 idle 需要独立内核栈
+
+这不是只因为接口写了“独立内核栈”，也不是所有实现都必须如此；在当前 `idle_entry() -> !` 的接口下有三条技术依据：
+
+1. **入口是普通函数，不是可挂起的协程状态机**：`idle_entry` 里是 `loop { wfi }`，运行帧在栈上；被中断后必须能回到同一个 WFI 循环。若使用调度器栈，调度器切到其它任务时栈会被复用，恢复时找不到原帧。
+2. **不能借用 trap 预保存栈或 K 的栈**：trap 预保存栈按每次 trap 使用；K 的栈用于保存/恢复用户现场；idle 运行在它们上面会互相覆盖，违反“运行 idle 不清空/覆盖 K”。
+3. **idle 被中断后是 `Trap` 上下文**：中断现场保存在 idle 自己的 TCB；`run_task` 恢复它前需要设置 `current_stack` 为 idle 的栈。没有独立栈，就没有可恢复的当前栈。
+
+因此 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 [D-006](../../../../vsched2/doc/decisions/0006-idle-task-ownership.md) 明确要求 idle 有独立内核栈，任务和栈保留到 CPU 下线。旧实现用 init_task 作为等待上下文会覆盖栈/上下文的注释（`../vsched2/src/current.rs:31-37`）也是同一类问题的证据。
+
+如果以后把 idle 改成真正的可挂起协程状态机（`poll` 返回 `Pending` 时能保存自身状态），可以重新评估是否需要独立栈；当前 `fn() -> !` 接口不满足这个前提。
+
 ### 登记与选择
 
 - OS 在启动时为每个 CPU 创建 idle 任务，调用 `register_idle_task(cpu_id, task) -> bool` 交给调度器；调度器保存 per-CPU 指针。
