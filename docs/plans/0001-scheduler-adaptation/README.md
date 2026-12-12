@@ -31,7 +31,7 @@ applies_to:
 | 项 | 取值 | 说明 |
 |---|---|---|
 | async-os 基线 | `b3bd9c2` | 当前文档基线；代码自 `40ba018` 起未变 |
-| vsched2 设计基线 | `merge-18` / `5e50625`；接口补充至 `8181e14`（Q-072–Q-078；关键 `4c17599`/`5d3d715`/`244a29c`/`56ebba0`/`8181e14`；Q-076 仍 open，OS 调用点需审计） | `os-contract.md` 与 `design/` 的结论以这些 commit 为准 |
+| vsched2 设计基线 | `merge-18` / `5e50625`；接口补充至 `2098672`（Q-072–Q-078 + task-model 任务上下文/idle 栈修正；Q-076 仍 open，OS 调用点需审计） | `os-contract.md` 与 `design/` 的结论以这些 commit 为准 |
 | vsched2 实现状态 | C0 已关闭，C1+ 未开始 | 不能据当前代码判断目标接口；O0 必须等 C1/C2 代码与接口 tag |
 | 接口契约版本 | 未冻结 | 每个 C 切片合入后打接口 tag；OS 只引用 tag/commit，不跟 `main` 浮动 |
 | 架构 | riscv64 | x86_64 本轮不评估 |
@@ -66,6 +66,7 @@ applies_to:
 | 文档 | 回答什么 | 状态 |
 |---|---|---|
 | [设计索引](../../design/os-adaptation/README.md) | A1–A7 设计文档入口与状态 | draft |
+| [协程模型差异](../../design/os-adaptation/coroutine-model.md) | 本项目协程与一般协程的区别（必读） | draft |
 | [A1：vDSO 生成与 vtable ABI](../../design/os-adaptation/a1-vdso-abi.md) | 生成物、两套 vtable、入口与 VVAR | draft（Q-006 已关闭） |
 | [A2：Task、状态与 action](../../design/os-adaptation/a2-task-state-action.md) | 四态/action、状态锁、用户/线程 Waker、priority | draft（Q-004/Q-011 已关闭） |
 | [A3：trap 入口、K 与 handler](../../design/os-adaptation/a3-trap-k-handler.md) | trap 分类、K、handler、子服务任务 | draft（Q-012） |
@@ -92,7 +93,7 @@ applies_to:
 ### 各项约束摘要
 
 - **A3**：trap 入口先读更新前的 `IN_KERNEL`，不新增 `from_user` 参数；用户态发生的内核态 trap 保存到 K，内核态 trap 保存到当前内核任务；`TrapInfo::handle` 不得阻塞，耗时/阻塞/跨 vspace 创建子服务任务；`new_handler` 删除，改为 `register_trap_handler(cpu_id, task) -> bool`。
-- **A4**：idle 任务**只在内核设置**（每 CPU 一个，pid=0，独立内核栈）；OS 使用调度模块提供的 idle 入口创建任务（入口包含 `wfi`），再 `register_idle_task`；idle 不进就绪/阻塞队列、不贡献优先级；用户调度器空时 `into_kernel`，由内核选 idle。
+- **A4**：idle 任务**只在内核设置**（每 CPU 一个，pid=0；不要求独立内核栈）；OS 用现有协程创建函数包装 `async move { idle_entry() }`，再 `register_idle_task`；idle 不进就绪/阻塞队列、不贡献优先级；用户调度器空时 `into_kernel`，由内核选 idle。
 - **A5**：`into_user` 签名不变但语义改为进入 `uschedule` 第 1 步；`into_user_context` 删除，K 用 `restore_trap_context`；用户 vtable 在用户进程内初始化，不能调用内核实现；用户调度器只选本进程任务。
 - **A6**：VVAR 中独立 `RECEIVE_QUEUES` 按 pid 索引，容量默认 16，满时插入返回失败；同进程 `wake`/`wake_task` 签名不变但只处理同进程用户任务/内核任务；跨进程使用新接收队列接口；`process_drop` 前队列无残留。
 - **A7**：测试分层至少覆盖编译/vtable、内核 Task、trap/K、idle、用户调度器、接收队列、多核；旧二进制测试要么补源码，要么明确删除；`SMP` 与 `CPU_NUM` 必须成对。
@@ -199,7 +200,7 @@ applies_to:
 ## 当前状态
 
 - 当前所在：阶段 A。A1–A4 已建立设计初稿（`draft`）；A5–A7 未开始；B/C 未开始。
-- Q-001、Q-002、Q-008、Q-010 已由 vsched2 `884115f`–`8181e14` 的 Q-072/Q-075/Q-078/Q-074/Q-073 关闭；Q-004、Q-006、Q-011 已关闭。A1–A4 保持 `draft` 等待整篇评审。
+- Q-001、Q-002、Q-008、Q-010 已由 vsched2 `884115f`–`2098672` 的 Q-072/Q-075/Q-078/Q-074/Q-073 关闭；Q-004、Q-006、Q-011 已关闭。A1–A4 保持 `draft` 等待整篇评审。
 - 仍需收敛的有 Q-003（用户 bootstrap）、Q-005（priority 映射）、Q-009（旧测试二进制）、Q-012（handler 内子服务任务构造阻塞），见 [问题台账](../../questions.md)。Q-004（状态锁）与 Q-011（等待队列/Waker）已关闭。
 - 实现不在当前阶段：O0 需要 vsched2 C1/C2 的代码和接口 tag，当前 vsched2 只有 C0 设计结论。
 - 现有分析文档（`current-state.md`/`required-changes.md`/`test-plan.md`）是初步材料，基线早于 vsched2 C0；与契约冲突处（如 `trap_entry` 参数、idle 入口）以 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 A 设计为准，B 阶段会重新产出。

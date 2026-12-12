@@ -84,7 +84,7 @@ O0 必须先做，否则旧 wrapper 的函数偏移和 vtable 参数会与新 vs
 |---|---|
 | 文件 | `modules/trampoline/src/vsched2/mod.rs`、`modules/trampoline/src/init_api.rs`、`modules/taskctx/src/task.rs`、`modules/taskctx/src/kstack.rs` |
 | 现状 | 没有 idle 任务；删除 `SCHEDULER_WAIT_CONTEXT` 后没有“无任务等待”路径 |
-| 目标 | 每 CPU 一个内核 idle 任务：OS 用 `api::idle_entry() -> !` 创建 pid=0、独立内核栈的 Task，通过 `register_idle_task(cpu_id, task) -> bool` 登记；idle 不进就绪/阻塞队列，不贡献优先级；就绪/接收队列都空时由内核选择 idle；只在内核设置（Q-069/Q-074） |
+| 目标 | 每 CPU 一个内核 idle 任务：OS 用 `api::idle_entry() -> !` 创建 pid=0 的 Task（不要求独立内核栈，可用协程上下文），通过 `register_idle_task(cpu_id, task) -> bool` 登记；idle 不进就绪/阻塞队列，不贡献优先级；就绪/接收队列都空时由内核选择 idle；只在内核设置（Q-069/Q-074） |
 | 子项 | 1. 创建 idle Task 并登记；2. `kschedule`/`uschedule` 无任务时选择 idle；3. `trap_entry` 对 K/idle 的 Ready 不放入就绪队列；4. idle 被中断时上下文保存在 idle 自身 TCB |
 | 理由 | Q-018/Q-063/Q-069；idle 的生命周期/栈由 OS 创建，选择由调度器管理 |
 | 验证 | 无任务进入 WFI；时钟中断唤醒；idle 中断不进入就绪队列；用户调度器空时进入内核选 idle；每 CPU 独立 idle |

@@ -14,7 +14,9 @@ applies_to:
 
 > 目标设计，不是现状。trap 入口参数、K 的取得、handler 登记和子服务任务语义以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 [trap 设计](../../../../vsched2/doc/design/trap.md) 为准。本文只决定 OS 侧实现。Q-001/Q-002/Q-010 已由 vsched2 `884115f`–`8181e14` 的 Q-072/Q-075/Q-078/Q-073 关闭；子服务任务构造路径的阻塞点升级为 Q-012（P0），A3 保持 `draft`。
 >
-> **依据**：vsched2 设计基线 `merge-18` / `5e50625`；接口补充至 `8181e14`（[Q-072–Q-078](../../../../vsched2/doc/questions.md)）。其中 [Q-071](../../../../vsched2/doc/questions.md) 在 `5e50625` 将 `TrapWaitQueue` 移出 `Scheduler`，因此本文按 per-CPU 内核私有队列描述 handler，不按 `Scheduler` 成员描述。
+> **依据**：vsched2 设计基线 `merge-18` / `5e50625`；接口补充至 `2098672`（[Q-072–Q-078](../../../../vsched2/doc/questions.md)；协程/栈语义见 [task-model#任务上下文](../../../../vsched2/doc/design/task-model/design.md#任务上下文)）。其中 [Q-071](../../../../vsched2/doc/questions.md) 在 `5e50625` 将 `TrapWaitQueue` 移出 `Scheduler`，因此本文按 per-CPU 内核私有队列描述 handler，不按 `Scheduler` 成员描述。
+
+> **必读**：先读 [coroutine-model.md](coroutine-model.md)。本项目的协程与一般协程不同（平级上下文、栈所有权转移、函数入口可 async 包装）；按一般协程假设会写错栈和上下文。
 
 ## 问题/目标/非目标
 
@@ -24,7 +26,7 @@ applies_to:
 
 - 明确 trap 入口如何用 `sstatus.SPP`/`scause` 分类，并分别保存到 K、当前内核任务或走 `into_kernel` 快速路径；
 - 明确 per-CPU K 的 TCB、内核栈、状态、pid 和获取接口；
-- 明确 OS 需要的任务构造方式（handler 可用协程/线程；idle 的函数入口）和 handler 的创建/登记；
+- 明确 OS 需要的任务构造方式（handler 协程/线程；idle 用 async 包装现有协程创建函数）和 handler 的创建/登记；
 - 明确 `TrapInfo::from_task`/`handle`/`dealloc` 的生命周期和子服务任务；
 - 明确跨 vspace、跨核完成、用户态中断的边界；
 - 把需要 vsched2 补的接口集中列出；对应 Q-072–Q-075 已关闭。
@@ -50,7 +52,7 @@ applies_to:
 | `modules/trampoline/src/init_api.rs:6-19` | 主核 `executor::init` → `init_vsched2`；次核 `executor::init_secondary` → `init_vsched2_secondary` |
 | `modules/taskctx/src/task.rs:112-158` | `TaskInner` 没有“内核线程入口”或“K 槽位”构造；`new`/`new_user` 都围绕 Future |
 | `modules/taskctx/src/arch/riscv/mod.rs:101-114` | 只有 `init_user_context`；没有内核线程初始上下文 |
-| `modules/executor/src/executor.rs:983-1033` | `new_ktask`/`new_ktask_init` 以协程为主；handler 可用协程，idle 需要函数入口构造器（A4） |
+| `modules/executor/src/executor.rs:983-1033` | `new_ktask`/`new_ktask_init` 接收 Future；普通函数入口可用 `async move` 包装后传入，不需要新增线程构造器 |
 | `modules/executor/src/executor.rs:40` | `PID2PC: BTreeMap<pid, Arc<Executor>>`，可用于按 pid 找目标 vspace |
 
 当前 vsched2 代码里的 `trap_handler(scheduler)` 仍接收 `Scheduler` 指针；目标把 `TrapWaitQueue` 移出 `Scheduler`（Q-071），入口不再接收 `Scheduler` 指针，C7 用 `register_trap_handler` 绑定当前 CPU 的队列（Q-073）。
@@ -75,7 +77,7 @@ applies_to:
 |---|---|
 | 任务种类 | 不新增 `Shadow` 变体；K 只是逻辑角色：普通内核 `TaskInner` + per-CPU 登记 + 独立内核栈。`is_kernel = true`；有 `StackCtx` 时 `context_type = Trap` |
 | 数量/存储 | 每 CPU 一个；内核私有 per-CPU 数组，不放入 VVAR、不进入就绪/阻塞队列 |
-| 内核栈 | 独立内核栈，跨多轮 trap 复用；不覆盖调度器栈、idle 栈 |
+| 内核栈 | 独立内核栈，跨多轮 trap 复用；不覆盖调度器栈和 idle 的 Trap 上下文持有的栈 |
 | Future | 不需要业务 Future；用占位 Future 或专用的“无 Future”构造，不参与 `poll` |
 | 状态 | 初始 `Running`（逻辑上“无 K”）；用户 trap 后 `Blocked`；handler 完成 `Ready`；`run_shadow_task` 恢复时 `Running` |
 | pid | 用户 trap 时设为被中断用户任务 U 的 pid；恢复后保留最后值或清 0 |
@@ -99,7 +101,8 @@ async-os 中协程与线程是平级的，且可以互相转化：协程可以�
 
 - `trap_handler` 的阻塞操作由 vsched2 提供协程式接口（如 `block_async`/`block_poll`）；handler 可以用现有协程构造器（`new_ktask`）承载；
 - 如果选择线程式 handler，则走现有线程接口；两种实现都由 OS 选择，不是接口前提；
-- OS 仍需要一个“函数入口 + 独立内核栈”的构造器给 idle 使用（`idle_entry() -> !` 不能直接作为 Future 入口）；这是 A4 的需求，不是 handler 的协程限制；
+- **async-os 特例**：普通函数入口（如 `idle_entry() -> !`、`trap_handler` 循环）可以包进 `async move { ... }`，直接传给现有协程创建函数；当前只有协程创建函数已经足够，**不需要新增线程构造器**；
+- idle 用 `async move { idle_entry() }` 创建，不要求独立内核栈（A4）；handler 同理，内部使用协程式阻塞接口；
 - 子服务任务按 trap 处理逻辑选择协程或线程；同一套 `TaskInner`/调度入口，不新增 `Shadow` 种类。
 
 ### handler
@@ -253,12 +256,11 @@ Q-012 是 P0：`TrapInfo::handle` 在 handler 内被调用，handler 运行在 I
 | `TrapInfo::complete_trap` | 无 | 子服务任务调用 `complete_trap(task, is_shadow) -> bool`；K 只置 `Ready`、不入队，普通内核任务置 `Ready` 并入队；重复/已退出返回 `false`（Q-078） | OS 不直接置 K 状态；发布所有权转移 |
 | `TrapInfo::from_task` | 读 `taskctx::Task::trap_frame` | 语义不变；传入 K 或内核任务 | K 是内核任务，不需要特殊分支 |
 | `TrapInfo::dealloc` | 释放 Box | 语义不变；`handle` 委派时复制数据，不引用 `self` | 避免 handler 返回后悬垂 |
-| OS 任务构造 | 只有协程构造 | 函数入口 + 独立栈构造器仅供 idle/线程式任务；handler 可用现有协程构造器 | 协程/线程平级；不能以“协程不能阻塞”为由强制新构造器 |
+| OS 任务构造 | 只有协程构造 | 现有协程创建函数 + `async move` 包装普通函数入口；不新增线程构造器 | 协程/线程平级；idle/handler 都适用 async 包装 |
 | 跨 vspace 子服务 | 无 | 由 `TrapInfo::handle` 内部创建；不新增专门构造接口（Q-007 已关闭） | 子服务从创建起属于目标 vspace；构造是 handle 的内部实现 |
 | `TrapItem.is_shadow` | 无 | vsched2 内部标记 | handler 判断 K 与普通内核任务 |
 
 ## 未决 Q 与风险
-
 Q-001/Q-002/Q-007/Q-010 已关闭；Q-012 仍 open。以下是未决项和实现风险。
 
 | 风险 | 内容 | 影响 |
@@ -270,7 +272,6 @@ Q-001/Q-002/Q-007/Q-010 已关闭；Q-012 仍 open。以下是未决项和实现
 | 5 | `complete_trap` 所有权/重复调用：子服务任务发布后继续使用 task 指针或重复发布 | 悬垂/重复入队；按契约“发布后不得使用”并加测试 |
 
 ## 验证
-
 | 测试 | 场景 | 期望 |
 |---|---|---|
 | 用户 syscall | 用户任务 `ecall` | 上下文在 K；K.pid=U.pid；handler 处理；`run_shadow_task` 返回用户 |
@@ -280,7 +281,6 @@ Q-001/Q-002/Q-007/Q-010 已关闭；Q-012 仍 open。以下是未决项和实现
 | K 复用 | 连续两次用户 trap | 第二次前 K 的 `StackCtx` 已取走；无嵌套 K |
 | handler 数量 | 启动后检查 | 每 CPU 一个；重复登记失败；`new_handler` 不存在 |
 | handler 创建子服务 | 委派 trap 时构造子服务任务 | Q-012 定稿后验证：分配器/`sync::Mutex`/队列锁不换出 handler；否则走请求队列/无等待路径 |
-
 | handle 返回语义 | 简单/委派/失败 | 0：handler 唤醒；1：handler 不唤醒、子服务任务 `complete_trap`；-1：handler 暂时 panic |
 | complete_trap | K/普通内核任务/重复调用 | K 只置 Ready 不入队；普通内核任务入队；重复/已退出返回 false |
 | 子服务 | 耗时/阻塞/跨 vspace | 只处理一条 TrapInfo；不访问队列；完成后唤醒一次 |
@@ -288,8 +288,8 @@ Q-001/Q-002/Q-007/Q-010 已关闭；Q-012 仍 open。以下是未决项和实现
 | 生命周期 | 处理期间任务退出/进程销毁 | TrapInfo/任务/进程引用有效；`dealloc` 一次 |
 
 ## 相关文档
-
 - [设计索引](README.md)
+- [协程模型差异（必读）](coroutine-model.md)
 - [A1：vDSO 生成与 vtable ABI](a1-vdso-abi.md)
 - [A2：Task、状态与 action](a2-task-state-action.md)
 - [A4：idle](a4-idle.md)

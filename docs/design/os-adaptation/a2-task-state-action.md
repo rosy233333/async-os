@@ -15,12 +15,14 @@ applies_to:
 
 > 目标设计，不是现状。`Task` 的签名和调度器侧行为以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 [Q-064 分析](../../../../vsched2/doc/analysis/scheduler-refactor/q-064-context-restore.md) 为准。本文只决定 OS 侧的 `Task` 实现、状态锁和上下文恢复。
 >
-> **依据**：vsched2 设计基线 `5e50625`；接口补充至 `8181e14`（Q-072–Q-078；vsched2 Q-076 仍 open，OS 调用点需审计）。状态同步约定见 `4c17599`/`5d3d715`；线程 Waker 见 D-007/`244a29c`；`complete_trap` 见 `8181e14`。
+> **依据**：vsched2 设计基线 `5e50625`；接口补充至 `2098672`（Q-072–Q-078；vsched2 Q-076 仍 open，OS 调用点需审计）。协程/栈语义见 [task-model#任务上下文](../../../../vsched2/doc/design/task-model/design.md#任务上下文)；状态同步约定见 `4c17599`/`5d3d715`；线程 Waker 见 D-007/`244a29c`；`complete_trap` 见 `8181e14`。
 >
 > 两个边界先写清：
 >
 > - **普通任务的状态/action 由调度器代码和调度 API 设置，OS 侧不设置。** OS 只实现 `state`/`set_state`/`set_action` 原语供调度器调用；OS 的等待、定时、让权路径不直接改状态或 action。K 的完成发布属于 trap 完成路径，见 A3。
 > - **用户任务不是内核 `TaskInner` + `utrap_frame`。** 目标是单独的用户态任务库/用户 vtable，见 A5；内核只定义内核任务、K、idle。A2 不把 `utrap_frame` 当作调度器用户任务的表示。
+
+> **必读**：先读 [coroutine-model.md](coroutine-model.md)。本项目的协程与一般协程不同（平级上下文、栈所有权转移、函数入口可 async 包装）；按一般协程假设会写错栈和上下文。
 
 ## 问题/目标/非目标
 
@@ -76,7 +78,7 @@ applies_to:
 | 内核协程 | OS 内核 vtable | `TaskInner`，`context_type = Coroutine` |
 | 内核任务被 trap | OS 内核 vtable | `context_type = Trap` |
 | 影子任务 K | OS 内核 vtable | `context_type = Trap`，pid = 被中断用户任务 U 的 pid |
-| idle | OS 内核 vtable | `context_type = Thread`；被中断后为 `Trap` |
+| idle | OS 内核 vtable | 以协程创建时初始 `Coroutine`；被中断后 `Trap`；调用线程 API 后 `Thread`；不要求独立栈 |
 | 用户任务 | 用户 vtable/用户任务库 | 不由内核 `TaskInner` 表示；A5 |
 
 **I-12 边界**：内核 vtable 只服务内核地址空间中的任务。用户任务由 K 保存 trap 上下文、由用户任务库/用户调度器选择、由用户 vtable 恢复；内核不通过内核对 `Task` 的实现恢复用户任务。
@@ -116,16 +118,14 @@ OS 不直接调用 `set_state`/`set_action` 完成让权、阻塞或唤醒；只
 不立即删除 `Blocking`/`Waked`，也不做全局重命名：
 
 - OS 内部枚举保留现有变体，`Runable` 仍作为 `Ready` 的内部名；
-- `Task::state` 只映射四态：`Running→Running`、`Runable→Ready`、`Blocked→Blocked`、`Exited→Exited`；遇到 `Blocking`/`Waked` **panic**（说明有 OS 路径在设置调度器可见状态）；
-- `Task::set_state` 只接受四态并映射回内部枚举；调度器不会传 `Blocking`/`Waked`；
+- `Task::state` 只映射四态：`Running→Running`、`Runable→Ready`、`Blocked→Blocked`、`Exited→Exited`；遇到 `Blocking`/`Waked` **panic**；`Task::set_state` 只接受四态并映射回内部枚举；
 - OS 代码不再为调度器任务设置 `Blocking`/`Waked`；旧路径要么删除，要么限制在不会被调度器看到的内核对象上；
-- O7 清理时再删除旧变体和死代码。
 
 ### K 的上下文存储：`StackCtx(CtxType::Interrupt)`
 
 - K 是内核任务，保存的是 trap/interrupt 上下文；`TrapInfo::from_task` 和 `Task::context_type` 都从 `StackCtx` 得到 trap 上下文，K 不需要特判；
 - `utrap_frame` 属于旧内核用户任务表示；目标用户任务在用户任务库中，K 不应借用它；
-- 实现注意：`set_stack_ctx` 会带 `kstack`，`run_shadow_task`/调度器要按现有约定消费或替换；K 使用独立内核栈，不能被调度器栈/idle 栈覆盖。
+- 实现注意：`set_stack_ctx` 会带 `kstack`，`run_shadow_task`/调度器要按现有约定消费或替换；K 使用独立内核栈，不能被调度器栈或 idle 的 Trap 上下文持有的栈覆盖。
 
 ## 规则与不变量
 
@@ -289,6 +289,7 @@ Q-011 的结论（vsched2 D-007/Q-077，`244a29c`）：
 ## 相关文档
 
 - [设计索引](README.md)
+- [协程模型差异（必读）](coroutine-model.md)
 - [A1：vDSO 生成与 vtable ABI](a1-vdso-abi.md)
 - [A3：trap 入口、K 与 handler](a3-trap-k-handler.md)
 - [0001 调度器适配计划](../../plans/0001-scheduler-adaptation/README.md)

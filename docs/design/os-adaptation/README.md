@@ -6,6 +6,7 @@
 
 | 文档 | 回答什么 | 状态 | 依赖 | 相关计划步骤 |
 |---|---|---|---|---|
+| [coroutine-model.md](coroutine-model.md) | 本项目的“协程”与一般协程的区别、栈所有权、函数入口的 async 包装特例 | draft（必读） | — | A2–A5、O1/O3/O5 |
 | [a1-vdso-abi.md](a1-vdso-abi.md) | vDSO/wrapper 如何生成，内核/用户两套 vtable 何时由谁初始化，入口与 VVAR 映射约定 | draft（Q-006 已关闭） | — | A1、O0 |
 | [a2-task-state-action.md](a2-task-state-action.md) | 内核 `Task` 实现的四态/action、状态锁、上下文类型、priority、wake data | draft（Q-004/Q-011 已关闭） | A1 | A2、O1 |
 | [a3-trap-k-handler.md](a3-trap-k-handler.md) | trap 入口、per-CPU K、handler 与子服务任务 | draft（Q-012） | A1、A2 | A3、O2/O3 |
@@ -17,9 +18,10 @@
 ## 阅读顺序
 
 1. 先读 [计划的前置假设与同步基线](../../plans/0001-scheduler-adaptation/README.md#前置假设与同步基线)，确认引用的 vsched2 commit 和接口版本。
-2. A1/A2 是其余设计的前置：A3/A4 依赖 Task 语义，A5/A6 依赖两套 vtable 与用户入口。
-3. A2–A4 已建立初稿；Q-001/Q-002/Q-004/Q-006/Q-008/Q-010/Q-011 已关闭；Q-012（handler 内子服务任务构造阻塞）仍 open，A2–A4 待整篇评审后才能标 `decided`。
-4. 每篇的“接口影响”只写 OS 侧旧→新→理由；完整差异表在阶段 B 汇总。
+2. **修改 Task/Context/栈、handler、K、idle、用户任务库之前，先读 [coroutine-model.md](coroutine-model.md)。** 本项目的协程与一般协程不同，按一般协程假设会写错栈所有权和上下文转换。
+3. A1/A2 是其余设计的前置：A3/A4 依赖 Task 语义，A5/A6 依赖两套 vtable 与用户入口。
+4. A2–A4 已建立初稿；Q-001/Q-002/Q-004/Q-006/Q-008/Q-010/Q-011 已关闭；Q-012（handler 内子服务任务构造阻塞）仍 open，A2–A4 待整篇评审后才能标 `decided`。
+5. 每篇的“接口影响”只写 OS 侧旧→新→理由；完整差异表在阶段 B 汇总。
 
 ## 状态规则
 
