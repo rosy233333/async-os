@@ -47,6 +47,7 @@ applies_to:
 | `modules/trampoline/src/vsched2/mod.rs:721-729` | 次核只创建 init stack/task，没有 per-CPU idle |
 | `modules/taskctx/src/task.rs:212-297` | `TaskInner::new`/`new_user` 都围绕 Future；没有 idle/kthread 构造 |
 | `modules/taskctx/src/kstack.rs:20-52` | `TaskStack::new_init`/`alloc` 可分配栈（idle 不必须使用） |
+| `modules/runtime/src/lib.rs:281-314`、`modules/runtime/src/mp.rs:18`、`modules/axhal/src/platform/riscv64_qemu_virt/time.rs:55-62` | 主核 `init_interrupt` 注册一次 timer handler；每个核的 `platform_init_secondary` 调 `time::init_percpu`，用 `sbi_rt::set_timer(0)` 作为本地初始事件（SBI 在 stime 已过期时置 pending）；handler 的 `update_timer` 用 per-CPU deadline 重新设置。SBI timer 按 hart 设置，不是广播；需在 SMP=4 上验证每个核都能从 WFI 被本地时钟唤醒 |
 | `modules/trampoline/src/init_api.rs:6-19` | 主核/次核初始化顺序；idle 必须在开中断前登记 |
 | `vdso_output/libvsched2/src/api.rs:6-32` | 旧 `VdsoVTable` 没有 `register_idle_task`，也没有 idle 入口 |
 
@@ -129,42 +130,54 @@ loop {
 
 ## 路径/时序
 
+### OS 与调度器的分工
+
+| 路径/时序 | OS | 调度器 |
+|---|---|---|
+| 主核初始化 | 创建 idle（协程 + `idle_entry`）、设置 pid/优先级/IRQ、`register_idle_task(cpu_id, idle)`；创建/登记 handler/K；开中断 | `kernel_init_main`；后续 `kschedule`/`run_task` |
+| 次核初始化 | 创建 idle 并登记；创建/登记 handler/K；开中断 | `kernel_init_secondary`；后续 `kschedule`/`run_task` |
+| 进入 idle | 无 | `kschedule` 选择、`run_task` 切换、`poll`/`idle_entry` 执行 `wfi` |
+| idle 被中断 | 第 1 步：trap 入口保存 idle 的 `StackCtx(Interrupt)` | `trap_entry` 状态/入队、handler、`kschedule`、`run_task` 恢复 |
+| 用户调度器空 | 用户运行时（A5）执行 `into_kernel` | `trap_entry(2,0)`、`kschedule` 选 idle |
+
+“OS 实现”只包括创建、登记、平台 timer 初始化、trap 入口保存和开中断；调度器的选择/切换/恢复不在 OS 文档里重复实现。
+
 ### 主核初始化
 
-1. `executor::init`（`vdso::init`、vtable）→ `init_vsched2` → `kernel_init_main`；
-2. OS 创建本 CPU idle：用现有协程创建函数传入 `async move { idle_entry() }`；不要求独立内核栈；
-3. 设置 pid=0、优先级 `LOWEST_PRIORITY`、IRQ state 为开中断；不新增 `Idle` 种类；
-4. `register_idle_task(0, idle)`；失败则 panic；
-5. 创建/登记 handler、K（A3）后，再开中断。
+1. `[OS]` `executor::init`（`vdso::init`、vtable）→ `[OS]` `init_vsched2` → `[调度器]` `kernel_init_main`；
+2. `[OS]` 读取实际 `cpu_id = axhal::cpu::this_cpu_id()`（**不能假定主核为 0**），用现有协程创建函数传入 `async move { idle_entry() }`；不要求独立内核栈；
+3. `[OS]` 设置 pid=0、优先级 `LOWEST_PRIORITY`、IRQ state 为开中断；不新增 `Idle` 种类；
+4. `[OS]` `register_idle_task(cpu_id, idle)`；失败则 panic；
+5. `[OS]` 创建/登记 handler、K（A3）后，再开中断。
 
 ### 次核初始化
 
-1. `executor::init_secondary` → `init_vsched2_secondary` → `kernel_init_secondary`；
-2. 创建本 CPU idle 并 `register_idle_task(cpu_id, idle)`；
-3. 创建/登记本 CPU handler、K（A3）；
-4. 开中断。
+1. `[OS]` `executor::init_secondary` → `[OS]` `init_vsched2_secondary` → `[调度器]` `kernel_init_secondary`；
+2. `[OS]` 读取本核实际 `cpu_id`，创建 idle 并 `register_idle_task(cpu_id, idle)`；
+3. `[OS]` 创建/登记本 CPU handler、K（A3）；
+4. `[OS]` 开中断。
 
 ### 进入 idle
 
-1. `kschedule` 没有 K `Ready`、没有可运行内核任务/用户进程；
-2. 取本 CPU idle；
-3. `run_task` 按 `Coroutine` 路径设置 `CURRENT_TASK=idle`、状态 `Running`、恢复 IRQ；协程运行在调度器栈；
-4. `poll` 进入 `async move { idle_entry() }`；
-5. 入口 `wfi`。
+1. `[调度器]` `kschedule` 没有 K `Ready`、没有可运行内核任务/用户进程；
+2. `[调度器]` 取本 CPU idle；
+3. `[调度器]` `run_task` 按 `Coroutine` 路径设置 `CURRENT_TASK=idle`、状态 `Running`、恢复 IRQ；协程运行在调度器栈；
+4. `[调度器]` `poll` 进入 `async move { idle_entry() }`；
+5. `[调度器]` 入口 `wfi`。
 
 ### idle 被中断
 
-1. 硬件 trap，保存上下文到 idle 的 `StackCtx(Interrupt)`；
-2. `trap_entry`：idle 状态 `Ready`，不放入就绪队列，`TrapItem.task = None`；
-3. handler 处理外部中断（若有）；
-4. `kschedule` 没有更高优先级任务 → 选 idle；
-5. `run_task` 看到 `Trap` → `restore_trap_context()` → 回到 `wfi`。
+1. `[OS]` 硬件 trap 入口把上下文保存到 idle 的 `StackCtx(Interrupt)`；
+2. `[调度器]` `trap_entry`：idle 状态 `Ready`，不放入就绪队列，`TrapItem.task = None`；
+3. `[调度器]` handler 处理外部中断（若有）；
+4. `[调度器]` `kschedule` 没有更高优先级任务 → 选 idle；
+5. `[调度器]` `run_task` 看到 `Trap` → `restore_trap_context()` → 回到 `wfi`。
 
 ### 用户调度器空
 
-1. `uschedule` 接收队列/就绪队列都空；
-2. `into_kernel` → `trap_entry(2, 0)` → `kschedule`；
-3. kschedule 选 idle；用户进程不创建自己的 idle。
+1. `[用户运行时]` `uschedule` 接收队列/就绪队列都空；
+2. `[用户运行时→调度器]` `into_kernel` → `trap_entry(2, 0)` → `kschedule`；
+3. `[调度器]` `kschedule` 选 idle；用户进程不创建自己的 idle。
 
 ## 接口影响
 
@@ -190,12 +203,14 @@ Q-008 已关闭，本节没有未决 Q；以下是实现风险。
 | 3 | 最后一次检查与 WFI 之间到达通知 | 依赖时钟中断；测试需要覆盖“刚进入 WFI 就来工作” |
 | 4 | idle 上下文持有的栈在恢复前被回收/复用 | 唤醒后 trap 无法恢复；必须遵守栈所有权规则 |
 | 5 | 误在用户进程创建 idle | 与 Q-069 冲突；初始化路径要断言只在内核 |
+| 6 | 次核/部分核的 timer 未被 arm 或未收到本地时钟中断 | idle 在 WFI 中无法被唤醒；需 SMP=4 验证 |
 
 ## 验证
 
 | 测试 | 场景 | 期望 |
 |---|---|---|
-| 主核 idle 登记 | 启动后检查 | 每 CPU 一个 pid=0 idle；重复登记失败 |
+| 主核 idle 登记 | 启动后检查 | 每 CPU 一个 pid=0 idle；`register_idle_task(cpu_id, ...)` 使用实际 cpu_id，不假定 0；重复登记失败 |
+| 时钟中断每核 | `SMP=4`，每核 idle WFI；其它核完成任务/写接收队列 | 每个核都能被本地 timer 中断唤醒，不能只依赖主核时钟 |
 | 次核 idle | `SMP=4` 启动 | 每个 CPU 独立 idle/栈；不共享 |
 | 无任务 | 所有任务阻塞 | kschedule 选 idle；进入 WFI；不忙等 |
 | 时钟唤醒 | idle 中时钟中断 | 唤醒后重新检查工作；无工作时回到 WFI |
