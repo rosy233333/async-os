@@ -11,7 +11,7 @@ applies_to:
 
 # A1：vDSO 生成与 vtable ABI
 
-> 目标设计，不是现状。`Task`/`Context`/`TrapInfo`/`Irq` 的签名以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 为准；本文只决定 OS 侧如何生成、初始化、校验和映射。设计基线为 vsched2 `merge-18`/`5e50625`。Q-006 已关闭：采用独立生成脚本，在 `cargo build` 之前生成，`vdso/build.rs` 只校验。
+> 目标设计，不是现状。`Task`/`Context`/`TrapInfo`/`Irq` 的签名以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 为准；本文只决定 OS 侧如何生成、初始化、校验和映射。设计基线为 vsched2 `merge-18`/`5e50625`；接口补充至 `bd6acc9`（task-model/栈状态）。Q-006 已关闭：采用独立生成脚本，在 `cargo build` 之前生成，`vdso/build.rs` 只校验。
 
 ## 问题/目标/非目标
 

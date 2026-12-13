@@ -14,7 +14,7 @@ applies_to:
 
 > 目标设计，不是现状。trap 入口参数、K 的取得、handler 登记和子服务任务语义以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 [trap 设计](../../../../vsched2/doc/design/trap.md) 为准。本文只决定 OS 侧实现。Q-001/Q-002/Q-010 已由 vsched2 `884115f`–`8181e14` 的 Q-072/Q-075/Q-078/Q-073 关闭；子服务任务构造路径的阻塞点升级为 Q-012（P0），A3 保持 `draft`。
 >
-> **依据**：vsched2 设计基线 `merge-18` / `5e50625`；接口补充至 `2098672`（[Q-072–Q-078](../../../../vsched2/doc/questions.md)；协程/栈语义见 [task-model#任务上下文](../../../../vsched2/doc/design/task-model/design.md#任务上下文)）。其中 [Q-071](../../../../vsched2/doc/questions.md) 在 `5e50625` 将 `TrapWaitQueue` 移出 `Scheduler`，因此本文按 per-CPU 内核私有队列描述 handler，不按 `Scheduler` 成员描述。
+> **依据**：vsched2 设计基线 `merge-18` / `5e50625`；接口补充至 `bd6acc9` / tag `context-and-stack-model`（[Q-072–Q-078](../../../../vsched2/doc/questions.md)；协程/栈语义见 [task-model#任务上下文](../../../../vsched2/doc/design/task-model/design.md#任务上下文)）。其中 [Q-071](../../../../vsched2/doc/questions.md) 在 `5e50625` 将 `TrapWaitQueue` 移出 `Scheduler`，因此本文按 per-CPU 内核私有队列描述 handler，不按 `Scheduler` 成员描述。
 
 > **必读**：先读 [coroutine-model.md](coroutine-model.md)。本项目的协程与一般协程不同（平级上下文、栈所有权转移、函数入口可 async 包装）；按一般协程假设会写错栈和上下文。
 

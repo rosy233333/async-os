@@ -12,7 +12,7 @@ applies_to:
 
 > 目标设计，不是现状。idle 的归属、入口和选择规则以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md)、[同步、中断与 idle](../../../../vsched2/doc/design/concurrency-and-idle.md) 和 [C9 切片](../../../../vsched2/doc/plans/0003-scheduler-refactor/c0-slices.md) 为准。Q-008 已由 vsched2 Q-074 关闭：入口为 `api::idle_entry() -> !`。
 >
-> **依据**：vsched2 设计基线 `merge-18` / `5e50625`；接口补充至 `2098672`（[Q-072–Q-078](../../../../vsched2/doc/questions.md)；协程/栈语义见 [task-model#任务上下文](../../../../vsched2/doc/design/task-model/design.md#任务上下文)）。其中 [Q-071](../../../../vsched2/doc/questions.md) 在 `5e50625` 将 `TrapWaitQueue` 移出 `Scheduler`；Q-063/Q-069 确定 idle 由 OS 创建/登记、只在内核设置；Q-074 确定 idle 入口。
+> **依据**：vsched2 设计基线 `merge-18` / `5e50625`；接口补充至 `bd6acc9` / tag `context-and-stack-model`（[Q-072–Q-078](../../../../vsched2/doc/questions.md)；协程/栈语义见 [task-model#任务上下文](../../../../vsched2/doc/design/task-model/design.md#任务上下文)）。其中 [Q-071](../../../../vsched2/doc/questions.md) 在 `5e50625` 将 `TrapWaitQueue` 移出 `Scheduler`；Q-063/Q-069 确定 idle 由 OS 创建/登记、只在内核设置；Q-074 确定 idle 入口。
 
 > **必读**：先读 [coroutine-model.md](coroutine-model.md)。本项目的协程与一般协程不同（平级上下文、栈所有权转移、函数入口可 async 包装）；按一般协程假设会写错栈和上下文。
 
@@ -62,7 +62,7 @@ applies_to:
 | pid | 0（内核进程） |
 | 栈 | **不要求独立内核栈**；以协程创建（`async move { idle_entry() }`），创建时无栈、复用调度器栈；被 trap 时保存的 Trap 上下文持有当前栈 |
 | 入口 | `api::idle_entry() -> !`（`pub extern "C"`，内含 `wfi` 循环；vsched2 Q-074） |
-| 上下文类型 | 初始 `Coroutine`（async 包装）；被中断后为 `Trap`；调用线程 API 后可为 `Thread` |
+| 上下文类型 | async-os 用 Future 入口包装时初始 `Coroutine`；若有同步入口则 `Thread`；被中断后 `Trap`；调用线程 API 后 `Thread` |
 | 优先级 | `LOWEST_PRIORITY`；idle 不进入就绪队列、不贡献最高优先级 |
 | 状态 | 运行时 `Running`；被中断时入口置 `Ready` 但不入队；下次被选中时恢复 |
 | 生命周期 | 与 CPU 同生命周期；不退出、不 `dealloc` |
@@ -71,10 +71,11 @@ applies_to:
 
 idle 不要求独立内核栈。按[任务上下文](../../../../vsched2/doc/design/task-model/design.md#任务上下文)和 [coroutine-model.md](coroutine-model.md)：
 
-- OS 把 `idle_entry() -> !` 包进 `async move { idle_entry() }`，用现有协程创建函数创建；初始上下文为 `Coroutine`，创建时无栈、复用调度器栈；
-- idle 被中断时保存为 `Trap` 上下文，保存动作把当前栈的所有权转移给该上下文；恢复前调度器不得复用/回收该栈；
+- async-os 只有 Future 创建入口，因此把 `idle_entry() -> !` 包进 `async move { idle_entry() }`，初始上下文为 `Coroutine`；如果系统使用同步入口创建，则初始上下文为 `Thread`（task-model 的默认）；两者都不持有独立栈，运行时使用调度器空栈；
+- idle 被中断时保存为 `Trap` 上下文，栈所有权按“调度器 → 当前任务 → 上下文”转移给该上下文；只有“不活动空”的栈可回栈池，恢复前调度器不得复用/回收该栈；
 - 因此不会与调度器栈或 K 的栈争用，也不需要为 idle 分配独立内核栈；
-- 旧实现“用 init_task 作为等待上下文会覆盖栈/上下文”的问题，来自把 init 任务的栈当作等待上下文；协程化后由上下文所有权规则解决。
+- 旧实现“用 init_task 作为等待上下文会覆盖栈/上下文”的问题，来自把 init 任务的栈当作等待上下文；协程化后由上下文所有权规则解决；
+- 契约差异：vsched2 `os-contract.md` 仍把 idle 写成“同步入口，初始 `Thread`”；async-os 只有 Future 入口，按 task-model 的 async 包装特例得到 `Coroutine`。两者都不要求独立栈；建议 vsched2 在契约中注明 async-os 的包装情况。
 
 ### 登记与选择
 
@@ -184,7 +185,7 @@ loop {
 | 项 | 旧 | 新 | 理由 |
 |---|---|---|---|
 | `SCHEDULER_WAIT_CONTEXT` | vsched2 初始化时用 `new_handler` 创建；OS 不管理 | 删除；OS 创建 per-CPU idle | 等待上下文会覆盖 init 栈/上下文；idle 用协程上下文和栈所有权规则 |
-| idle 创建 | 无 | OS 用现有协程创建函数包装 `async move { idle_entry() }`；不要求独立内核栈 | 初始 `Coroutine`；栈所有权随 trap 转移 |
+| idle 创建 | 无 | OS 用现有协程创建函数包装 `async move { idle_entry() }`；不要求独立内核栈 | async-os 初始 `Coroutine`；同步入口则为 `Thread`；栈所有权随 trap 转移 |
 | idle 登记 | 无 | `register_idle_task(cpu_id, task) -> bool` | 调度器保存 per-CPU 指针；只在内核设置 |
 | idle 入口 | 无 | `api::idle_entry() -> !`（`pub extern "C"`，内含 `wfi` 循环；Q-074） | 入口逻辑属于调度模块；OS 不重复实现 |
 | `Task` 种类 | 无 `Idle` | 不新增 `Idle` 变体；idle 是逻辑角色，由 `register_idle_task` 的 per-CPU 登记表达；`is_kernel=true`、pid=0、priority 最低 | 与 K 一样不依赖代码种类 |
@@ -203,7 +204,7 @@ Q-008 已关闭，本节没有未决 Q；以下是实现风险。
 | 3 | 最后一次检查与 WFI 之间到达通知 | 依赖时钟中断；测试需要覆盖“刚进入 WFI 就来工作” |
 | 4 | idle 上下文持有的栈在恢复前被回收/复用 | 唤醒后 trap 无法恢复；必须遵守栈所有权规则 |
 | 5 | 误在用户进程创建 idle | 与 Q-069 冲突；初始化路径要断言只在内核 |
-| 6 | 次核/部分核的 timer 未被 arm 或未收到本地时钟中断 | idle 在 WFI 中无法被唤醒；需 SMP=4 验证 |
+| 6 | 次核/部分核的 timer 未被 arm、未收到本地时钟中断，或在 handler 注册前触发 | idle 在 WFI 中无法被唤醒或启动 panic；需 SMP=4 验证并确认注册顺序 |
 
 ## 验证
 

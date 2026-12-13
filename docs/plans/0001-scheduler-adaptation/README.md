@@ -31,7 +31,7 @@ applies_to:
 | 项 | 取值 | 说明 |
 |---|---|---|
 | async-os 基线 | `b3bd9c2` | 当前文档基线；代码自 `40ba018` 起未变 |
-| vsched2 设计基线 | `merge-18` / `5e50625`；接口补充至 `2098672`（Q-072–Q-078 + task-model 任务上下文/idle 栈修正；Q-076 仍 open，OS 调用点需审计） | `os-contract.md` 与 `design/` 的结论以这些 commit 为准 |
+| vsched2 设计基线 | `merge-18` / `5e50625`；接口补充至 `bd6acc9` / tag `context-and-stack-model`（Q-072–Q-078 + 任务上下文/栈状态模型；Q-076 仍 open，OS 调用点需审计） | `os-contract.md` 与 `design/` 的结论以这些 commit 为准 |
 | vsched2 实现状态 | C0 已关闭，C1+ 未开始 | 不能据当前代码判断目标接口；O0 必须等 C1/C2 代码与接口 tag |
 | 接口契约版本 | 未冻结 | 每个 C 切片合入后打接口 tag；OS 只引用 tag/commit，不跟 `main` 浮动 |
 | 架构 | riscv64 | x86_64 本轮不评估 |
@@ -200,7 +200,7 @@ applies_to:
 ## 当前状态
 
 - 当前所在：阶段 A。A1–A4 已建立设计初稿（`draft`）；A5–A7 未开始；B/C 未开始。
-- Q-001、Q-002、Q-008、Q-010 已由 vsched2 `884115f`–`2098672` 的 Q-072/Q-075/Q-078/Q-074/Q-073 关闭；Q-004、Q-006、Q-011 已关闭。A1–A4 保持 `draft` 等待整篇评审。
+- Q-001、Q-002、Q-008、Q-010 已由 vsched2 `884115f`–`bd6acc9` 的 Q-072/Q-075/Q-078/Q-074/Q-073 关闭；Q-004、Q-006、Q-011 已关闭。A1–A4 保持 `draft` 等待整篇评审。
 - 仍需收敛的有 Q-003（用户 bootstrap）、Q-005（priority 映射）、Q-009（旧测试二进制）、Q-012（handler 内子服务任务构造阻塞），见 [问题台账](../../questions.md)。Q-004（状态锁）与 Q-011（等待队列/Waker）已关闭。
 - 实现不在当前阶段：O0 需要 vsched2 C1/C2 的代码和接口 tag，当前 vsched2 只有 C0 设计结论。
 - 现有分析文档（`current-state.md`/`required-changes.md`/`test-plan.md`）是初步材料，基线早于 vsched2 C0；与契约冲突处（如 `trap_entry` 参数、idle 入口）以 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 A 设计为准，B 阶段会重新产出。

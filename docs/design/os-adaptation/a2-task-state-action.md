@@ -15,7 +15,7 @@ applies_to:
 
 > 目标设计，不是现状。`Task` 的签名和调度器侧行为以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 [Q-064 分析](../../../../vsched2/doc/analysis/scheduler-refactor/q-064-context-restore.md) 为准。本文只决定 OS 侧的 `Task` 实现、状态锁和上下文恢复。
 >
-> **依据**：vsched2 设计基线 `5e50625`；接口补充至 `2098672`（Q-072–Q-078；vsched2 Q-076 仍 open，OS 调用点需审计）。协程/栈语义见 [task-model#任务上下文](../../../../vsched2/doc/design/task-model/design.md#任务上下文)；状态同步约定见 `4c17599`/`5d3d715`；线程 Waker 见 D-007/`244a29c`；`complete_trap` 见 `8181e14`。
+> **依据**：vsched2 设计基线 `5e50625`；接口补充至 `bd6acc9` / tag `context-and-stack-model`（Q-072–Q-078；vsched2 Q-076 仍 open，OS 调用点需审计）。协程/栈语义见 [task-model#任务上下文](../../../../vsched2/doc/design/task-model/design.md#任务上下文)；状态同步约定见 `4c17599`/`5d3d715`；线程 Waker 见 D-007/`244a29c`；`complete_trap` 见 `8181e14`。
 >
 > 两个边界先写清：
 >

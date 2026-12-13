@@ -2,7 +2,7 @@
 
 > 本目录位于 async-os 仓，分析本仓为适配 vsched2 调度器重构需要修改的内容。**OS 侧改动**与 **vsched2 侧接口/契约**分开：前者在本目录，后者见 [调度器侧 OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md)。未来计划也应分成 OS 适配工作流与 vsched2 C 切片两个工作流。
 
-> **基线提醒**：本目录三篇分析基于 async-os `b3bd9c2`（代码自 `40ba018` 起未变）和 vsched2 阶段 B 初稿。vsched2 已关闭 C0（设计基线 `merge-18`/`5e50625`；接口补充至 `2098672`，Q-072–Q-078（Q-076 仍 open）），接口以 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 为准。文中与契约冲突的表述（如 `trap_entry` 新增参数、idle 由 OS 自己写 `wfi` 循环）不再作为结论；阶段 A 的当前设计见 [适配设计索引](../../design/os-adaptation/README.md)，阶段 B 会重新产出可评审的差异表。
+> **基线提醒**：本目录三篇分析基于 async-os `b3bd9c2`（代码自 `40ba018` 起未变）和 vsched2 阶段 B 初稿。vsched2 已关闭 C0（设计基线 `merge-18`/`5e50625`；接口补充至 `bd6acc9` / tag `context-and-stack-model`，Q-072–Q-078（Q-076 仍 open）），接口以 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 为准。文中与契约冲突的表述（如 `trap_entry` 新增参数、idle 由 OS 自己写 `wfi` 循环）不再作为结论；阶段 A 的当前设计见 [适配设计索引](../../design/os-adaptation/README.md)，阶段 B 会重新产出可评审的差异表。
 
 ## 基线
 

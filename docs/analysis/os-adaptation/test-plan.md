@@ -67,7 +67,8 @@ applies_to:
 
 | 测试 | 场景 | 期望 |
 |---|---|---|
-| idle 登记 | 每个 CPU `register_idle_task` | 每 CPU 一个 pid=0 内核 idle；不要求独立栈，栈所有权随上下文 |
+| idle 登记 | 每个 CPU `register_idle_task(cpu_id, ...)` | 每 CPU 一个 pid=0 内核 idle；使用实际 cpu_id，不假定主核 0；不要求独立栈，栈所有权随上下文 |
+| 时钟中断每核 | `SMP=4`，每核 idle WFI | 每个核都能被本地 timer 中断唤醒，不依赖主核广播 |
 | 无任务 | 就绪/接收队列都空 | 选 idle，WFI；不自建等待上下文 |
 | K Ready 优先 | K Ready + 无就绪任务 | 先恢复 K，不进入 idle |
 | 用户调度器空 | `uschedule` 无本进程任务 | `into_kernel`，内核选 idle；不在用户态运行 idle |
