@@ -15,6 +15,8 @@ applies_to:
 
 # async-os 调度器适配计划
 
+> **本周先读：[跨仓一周工作安排](week-plan.md)**。含优先讨论项、合作者进度、D1–D7 排期和 M0–M6 验收建议。下文 C1+ 未开始指 vsched2 主仓基线，不含合作者分支；原 S 表仍是正式协议，调整待双方同步。
+
 > 本文只覆盖 **async-os 仓**为适配 vsched2 调度器重构所需的工作。vsched2 仓的修改仍由 [0003-scheduler-refactor](../../../../vsched2/doc/plans/0003-scheduler-refactor/README.md) 管理；两者分开计划、分开提交，通过接口契约和同步点协作。
 
 ## 背景与目标
