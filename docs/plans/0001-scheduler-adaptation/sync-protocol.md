@@ -4,7 +4,7 @@ status: active
 
 # 跨仓协作协议（async-os 侧）
 
-> 本文件是 async-os 会话执行协作规则时的本地副本。完整规则和唯一权威版本在 vsched2 的 [sync-protocol](../../../../vsched2/doc/plans/0003-scheduler-refactor/sync-protocol.md)；接口契约唯一来源是 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md)。两份协议冲突时，以 vsched2 版本为准，并在下一个同步点修正本文件。
+> 本文件是 async-os 会话执行协作规则时的本地副本。完整规则和唯一权威版本在合作者的 [sync-protocol](https://github.com/lou-xia/vsched2/blob/06242f31efaeef532b94e60eb11f57eabcdcbbf0/doc/plans/0003-scheduler-refactor/sync-protocol.md) 和 [OS 契约](https://github.com/lou-xia/vsched2/blob/06242f31efaeef532b94e60eb11f57eabcdcbbf0/doc/analysis/scheduler-refactor/os-contract.md)；本仓的相对链接只作对应固定版本的离线镜像。两份协议冲突时，以合作者版本为准，并在下一个同步点修正本文件。
 
 ## 1. 角色
 
@@ -18,22 +18,26 @@ status: active
 
 ## 2. 当前基线与 pin 规则
 
-> 下表是协议建立时的基线，不含本协议自身的提交；之后以实际 tag/commit 和同步记录为准。
+> 下表是截至 2026-12-20 的当前值，不含本协议自身的提交；协议建立时的快照为 async-os `3d432e9`、vsched2 `5e50625`，之后以实际 tag/commit 和同步记录为准。
 
 | 项 | 当前值 |
 |---|---|
-| async-os 文档 HEAD | `3d432e9` |
-| async-os 代码基线 | `40ba018` |
-| vsched2 设计基线 | `5e50625` |
+| async-os 文档 HEAD | `05ae375`（本轮修改前） |
+| async-os 代码基线 | `c8653c3` |
+| vsched2 设计基线 | `5e50625`；接口补充至 `bd6acc9` / tag `context-and-stack-model` |
+| vsched2 实现候选 | `06242f31`（C1–C5；C5 部分待审核） |
+| 本地 vsched2 镜像 | `99cb356`（含下一轮影子任务迁移设计；不属 0003，不作实现基线） |
 | 接口 tag | 未冻结（`sched-api-v0` 待 C1/C2 后创建） |
-| OS 计划状态 | 阶段 A（A1–A4 draft，A5–A7 未开始） |
+| B-API 审批 | 固定 SHA 可作接口适配依据（用户 2026-12-20 批准）；不等同 S0 通过 |
+| OS 计划状态 | 阶段 A 设计收束；按实施组放行 A/B/C（见 [0001](README.md#实施组放行)） |
 
 规则：
 
 1. 适配实现只针对 vsched2 的 **tag 或明确 commit**，不跟 `main` 浮动。
 2. 本仓计划/设计记录所依据的 vsched2 tag/commit；不知道时先查，不凭记忆。
 3. vsched2 有未提交修改时，不在该工作区上构建/验证；先确认干净并记录 `git rev-parse HEAD`。
-4. `vdso/build.rs` 使用 sibling `../../vsched2`；长期联调建议固定到独立 worktree/tag。
+4. `vdso/build.rs` 使用 sibling `../../vsched2`；该工作区必须检出于选定的合作者提交且保持干净。长期联调使用独立 worktree/tag。本仓 `../../vsched2/...` 链接只作离线镜像，不能把本地 `main` 当实现基线；本地 `main@99cb356` 的下一轮迁移设计不属本轮。
+5. 没有正式 tag 时，只有用户明确批准的固定 SHA 才能用于 B-API 接口适配；记录中必须标 B-API，并说明它不能作为 S0 通过证据。
 
 ### 三类基线
 
@@ -41,7 +45,7 @@ status: active
 
 | 基线 | 候选 | 使用条件与证据 |
 |---|---|---|
-| B-API 接口适配 | C5 或已推送、核对后的 C6 | 按固定提交核对导出、生成与编译差异；不保证能启动，不用未推送代码作依据。 |
+| B-API 接口适配 | C5 或已推送、核对后的 C6；本轮可用 `06242f31` 或后续 C6 的明确 SHA | 按固定提交核对导出、生成与编译差异；不保证能启动，不用未推送代码作依据。用户 2026-12-20 批准固定 SHA 可用于接口适配，不构成 S0 通过。 |
 | B-RUN 基础运行 | C8 或更早的可运行提交 | 实测初始化、首任务，再分别记录 yield、线程、阻塞唤醒、时钟 trap；不能由切片名推断支持范围。 |
 | B-FULL 完整联调 | C9/C10 配套版本 | 有真实 idle、主次核初始化及清理路径后跑全套内核回归；发布第一版不等于通过。 |
 
@@ -66,14 +70,16 @@ status: active
 | S5 用户调度器 | C8；`sched-api-v0.5` | O5 | 用户 spawn/yield/block/trap、SMP 通过 |
 | S6 回归 | C10；`sched-api-v1` | O7 全量 OS 测试 | 两边全量通过，打适配版本 tag |
 
-每个同步点至少“编译 + 一个垂直场景”；未通过不进入下一个 OS 切片。O0 不是一次性：C6–C9 改变 `Context`/`TrapInfo`/K/idle 入口时，要重新生成/校验 wrapper。
+每个同步点至少“编译 + 一个垂直场景”；未通过不得把依赖它的功能标记为完成，也不能借用尚未兑现的接口。不依赖该点的开发、测试准备和已批准的切片可继续。本轮按实施组推进 A/B/C：每个组完成本组的 A、B1–B4 和 C0 切片评审后即可实施，不要求全量 A1–A7/B1–B4 先行；详见 [0001](README.md#a-的完成门槛)。O0 不是一次性：C6–C9 改变 `Context`/`TrapInfo`/K/idle 入口时，要重新生成/校验 wrapper。
+
+本轮验收例外：用户来源 trap、最小用户入口、完整用户调度器和跨进程业务不在本周范围内；O2/O3 只按内核来源 trap 和当前可用入口验证。
 
 ## 5. async-os 侧操作流程
 
 ### 开始一轮同步
 
 1. 读本文件和 vsched2 的 sync-protocol、`os-contract.md`；
-2. 查 vsched2 最新 tag 和对应 commit，记录到本计划；
+2. 查 vsched2 最新 tag 和对应 commit，记录到本计划；没有 tag 时按第 2 节的固定 SHA 例外记录为 B-API，不冒充正式同步点；
 3. 确认本仓工作区干净，记录 `git rev-parse HEAD`；
 4. 只基于该 pin 修改，不引用未提交的 vsched2 工作区。
 
@@ -117,14 +123,15 @@ SMP=4 CPU_NUM=4 make run
 
 ## 8. 当前工作边界
 
-- 本仓当前在阶段 A：可以继续 A/B 设计，**不凭未冻结接口做 O0–O7 实施**。
-- O0 需要 vsched2 C1/C2 的代码和 `sched-api-v0`；在此之前不重新生成正式 wrapper。
+- 本仓当前在内核适配设计收束：按实施组完成本组的 A、B1–B4 和 C0 切片评审后，可进入对应的 O 切片。用户已批准固定 SHA 作为 B-API；正式 S0 仍需要 `sched-api-v0` tag。
+- 本周不验收用户来源 trap；最小用户入口由用户负责，不列入本计划。K 未完成时本核不运行用户任务作为已知限制，不在本轮通过影子任务迁移解除。
 - A3/A4 已记录 `5e50625`/Q-071 的 `TrapWaitQueue` 移出 `Scheduler` 依据；后续 A 文档继续以该基线为准。
 - 旧分析文档与契约冲突时，以 `os-contract.md` 和 A 设计为准，不把旧分析当现状。
 
 ## 9. 反模式
 
 - 用 vsched2 的 `main` 代替 pin 的 tag。
+- 把本地 `vsched2` 镜像当合作者实现，或用未批准的固定 SHA 冒充正式同步点。
 - 在本仓复制一份接口签名，之后只改其中一份。
 - 在脏的 vsched2 工作区构建，并把结果归因到某个 commit。
 - 直接修改 vsched2 契约或把 C 切片实现写进 OS 计划。
