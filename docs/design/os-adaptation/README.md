@@ -13,7 +13,7 @@
 | [a4-idle.md](a4-idle.md) | per-CPU idle 的创建、登记、选择与中断 | draft（Q-008 已关闭） | A1–A3 | A4、O4 |
 | `a5-user-scheduler-context.md` | 每进程用户 Scheduler、用户 vtable、`into_user`/`into_kernel` | 未开始（Q-003） | A1–A3 | A5、O5 |
 | `a6-receive-queue-ipc.md` | VVAR 接收队列、跨进程唤醒、进程生命周期 | 未开始 | A1、A2、A5 | A6、O6 |
-| `a7-test-build.md` | 测试分层、构建入口、旧测试处置 | 未开始（Q-009） | A1–A6 | A7、O7 |
+| [a7-test-build.md](a7-test-build.md) | 构建、模板 ABI、内核与后续联调验收 | draft（Q-009、Q-013、Q-014） | 构建随 A1，场景随各设计 | A7、O0–O7 |
 
 ## 阅读顺序
 

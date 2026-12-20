@@ -6,6 +6,8 @@
 
 | ID | 优先级 | 问题 | 类型 | 影响 | 现状/倾向 | 阻塞谁 | 详见 | 状态 |
 |---|---|---|---|---|---|---|---|---|
+| Q-013 | P0 | 如何固定生成器、实际 helper 和工具链？ | 构建/ABI | wrapper、镜像 | 核对本地 patch 与 Git rev 的实际解析结果 | A1/O0 | [A1](design/os-adaptation/a1-vdso-abi.md#模板配套与待决项) | open |
+| Q-014 | P1 | 日志何时初始化、如何保证回调在当前映射有效？ | 接口/映射 | 内核启动、用户入口 | 核对宿主 logger、每份私有数据初始化与跨映射隔离 | A1/O0、用户侧 A5 | [A1](design/os-adaptation/a1-vdso-abi.md#模板配套与待决项) | open |
 | Q-012 | P0 | handler 内创建子服务任务的任务构造路径是否阻塞？如何处理？ | 接口/实现 | trap/handler/任务构造 | 存在真实阻塞点：`TaskInner`/栈分配、`Executor::memory_set.lock()`/`signal_modules.lock()`（`sync::Mutex` 可 `block_current`）、`PID2PC`/就绪队列锁；handler 不能阻塞。候选：无等待构造、请求队列移出 handler、`try_lock` 降级、vsched2 服务任务创建入口 | A3/O3 | [A3](design/os-adaptation/a3-trap-k-handler.md) | open |
 | Q-003 | P1 | 用户进程首次进入用户态时，用户 vtable 和第一个用户任务由谁准备？ | 设计 | 用户调度器/初始化 | 倾向内核只负责映射 vDSO/VVAR 和进入用户运行时入口；用户运行时读取 `AT_SYSINFO_EHDR` 后自初始化。A5 决定 bootstrap 细节 | A5/O5 | [A1](design/os-adaptation/a1-vdso-abi.md)、A5 | open |
 | Q-005 | P1 | OS 的 `SchedStatus.priority` 与 vsched2 “0 最高”如何映射？ | 接口 | 优先级/进程选择 | 倾向内核任务直接使用 `sched_status.priority`（clamp 到 `[HIGHEST, LOWEST]`）；用户可见调度策略的转换留到 A5/后续切片 | A5、O1 | [A2](design/os-adaptation/a2-task-state-action.md) | leaning |

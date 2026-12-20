@@ -57,7 +57,7 @@ applies_to:
 ## 模型
 
 ```text
-vsched2 commit (pin) + toolchain + CPU_NUM
+三仓固定版本 + 实际 helper + toolchain + CPU_NUM/SMP + 日志配置
   └── ../vdso_builder
         └── vdso_output/
               ├── libvsched2.so          （vDSO 本体，映射到内核/用户）
@@ -65,7 +65,7 @@ vsched2 commit (pin) + toolchain + CPU_NUM
               │     ├── Cargo.toml       （path 依赖 vsched2）
               │     └── src/api.rs       （生成物，禁止手改）
               ├── vdso_version.map       （导出符号）
-              └── VDSO_STAMP             （新增：commit/CPU_NUM/toolchain）
+              └── VDSO_STAMP             （新增：见 I-02）
 ```
 
 两套 vtable：
@@ -80,7 +80,7 @@ vsched2 commit (pin) + toolchain + CPU_NUM
 ## 规则与不变量
 
 - **I-01 生成物是产物**：`vdso_output` 只能由生成器产生；任何手改 `.so`、`api.rs`、符号表、偏移的行为都不允许。
-- **I-02 生成可追溯**：每次生成记录 vsched2 commit、`CPU_NUM`、工具链；生成物与记录不一致时，O0 校验失败，不进入编译。
+- **I-02 生成可追溯**：记录 OS、vsched2、模板的 SHA，实际解析的 helper 来源和版本、工具链、target、`CPU_NUM/SMP`、日志开关及实测 VVAR 大小。生成输入变化须重生成，产物不配套则停止；不得只检查调度器 SHA。
 - **I-03 内核 vtable 先于使用**：`kernel_init_main`/`kernel_init_secondary` 前，内核侧所有 vtable 非空；次级核不重复注册内核 vtable，只初始化 per-CPU 状态。
 - **I-04 用户 vtable 先于用户 Scheduler**：第一次进入用户 `uschedule`/`push_task` 前，用户侧 `Task`/`Stack`/`Context`/`TrapInfo`/`SMP`/`Irq` 已初始化；用户实现只调用用户代码。
 - **I-05 入口只经 vtable**：OS 通过 `VDSO_VTABLE.raw_*` 进入调度模块，不直接链接 `.so` 符号；`raw_trap_entry` 的参数 1 为 trap 类型（0/1/2），参数 2 为 trap 后特权级（1 用户/0 内核）。
@@ -88,6 +88,20 @@ vsched2 commit (pin) + toolchain + CPU_NUM
 - **I-07 VVAR 由 `VvarData` 决定**：内核 `.vvar`、wrapper `VVAR_SIZE`、映射大小都从同一个 `size_of::<VvarData>()` 推导；新增接收队列后不写死页数。
 - **I-08 VVAR 是跨地址空间共享区**：`RECEIVE_QUEUES` 在 VVAR 中按 pid 索引，进程私有调度数据（用户 Scheduler/用户栈池）在可写私有段，不放进共享 VVAR。
 - **I-09 K/内核私有数据不进 VVAR**：`current_shadow_task()` 返回内核私有指针；用户 vtable 不注册、不访问 K、内核调度器和内核栈池。
+
+- **I-10 安全边界不变**：`pub unsafe extern "C" fn` → `unsafe extern "C" fn` 表项及 `pub unsafe fn` wrapper。不得漏导出或变成安全调用；OS 调用点负责裸指针有效性、独占访问和生命周期。
+- **I-11 日志按映射初始化**：启用日志时，宿主先安装 logger，模板在 `init_vdso_vtable` 内自动连接 C ABI 字节回调。每份私有数据初始化一次；不跨镜像传 `dyn Log`/`Record`，不向用户映射复制内核回调。
+
+## 模板配套与待决项
+
+12/20 核对：[模板 PR #16](https://github.com/rosy233333/vdso_crate_template/pull/16) 已合入 `dca791d9`。`vdso/Cargo.toml:26` 走本地 `build_vdso`，本地模板与 vsched2 `06242f31` 的 Git helper 声明仍在 `5ed6e9c`；OS 锁文件不是生成镜像实际链接版本的证明。此处是升级候选，不是已切换的构建结果。
+
+| 问题 | 评审要决定什么 | 关闭证据 |
+|---|---|---|
+| Q-013 | 固定同一模板提交并由生成 wrapper 的 source patch 选取相邻 `vdso_helper`，还是由上游同步 Git rev？同时确定配套 nightly 与生成器入口。 | 分别核对直接构建与生成 wrapper 的 Cargo 根、锁文件、`cargo metadata` 中实际解析的 helper 包 ID/路径及其 Git SHA。确认 patch 生效范围、相邻目录存在且无旧 ABI 混入；不一致先停止。 |
+| Q-014 | 核对 logger 安装、自动初始化、主次核顺序、回调与字节缓冲在当前地址空间的可访问性；未具备用户侧回调时明确禁用或推迟方案。 | 给出内核启动调用点、每映射初始化次数和失败处理；按 A7 验证开关、首次输出及次核。用户映射未测则单列，不外推。 |
+
+日志等级为初始化时快照，缓冲占栈 1024 B，长消息可能截断，`flush` 不转发。映射评审另查含重定位目标的只读段是否使用私有页：不同基址二次加载不得覆盖第一份绝对地址；分别核对代码、私有数据、VVAR 与内核私有对象，不能仅凭模板更新说明判定已通过。
 
 ## 初始化时序
 
@@ -130,11 +144,11 @@ vsched2 commit (pin) + toolchain + CPU_NUM
 
 采用独立生成脚本 `scripts/gen-vdso.sh`（或等价的 `cargo xtask`），在 `cargo build` **之前**运行；`vdso/build.rs` 改为只校验，不再生成。脚本职责：
 
-1. 校验 `../vsched2` 工作区干净，读取并校验 `VSCHED2_COMMIT`（默认取当前 HEAD；发布时必须等于接口 tag），并记录到 stamp；
+1. 显式指定并核对调度器和模板路径、固定 SHA 及干净状态；发布时调度器 SHA 必须对应接口 tag，不默认跟随 sibling HEAD；
 2. 要求 `CPU_NUM` 与 OS 的 `SMP` 成对；async-os 的 `SMP` 和调度器的 `CPU_NUM` 都必须显式或从构建环境取得；
-3. 在 `../vdso_builder` 运行生成器；
+3. 核对 `../vdso_builder` 实际加载的 `build_vdso` 与选定模板一致后运行，按 Q-013 检查生成 wrapper 的实际依赖；
 4. 把生成 `libvsched2/Cargo.toml` 中写死的绝对路径改成相对路径（或推动生成器支持相对路径）；
-5. 写入 `vdso_output/VDSO_STAMP`（commit、`CPU_NUM`、toolchain）；
+5. 按 I-02 写入 `vdso_output/VDSO_STAMP`；
 6. 对比 `vdso_version.map` 与目标入口/`init_vtable_*` 集合，缺项直接失败；
 7. 不把生成物加入 git；干净检出的 README/Makefile 必须先跑该脚本。
 
@@ -159,7 +173,7 @@ gen-vdso.sh (pin + CPU_NUM/SMP)
 - 构建入口（Makefile/CI/README）总是先跑脚本；
 - 直接 `cargo build` 且产物目录缺失时，Cargo 会在解析 path 依赖时失败；stamp 不匹配时 build.rs 明确报错并提示运行脚本，不能静默使用旧产物；
 - build.rs 对 `.so` 和 wrapper 发 `cargo:rerun-if-changed`，保证 `.so` 变化时 `vdso` 重新编译；
-- 脚本按 commit/`CPU_NUM`/toolchain/stamp 幂等，避免每次全量生成。
+- 脚本按 I-02 的生成输入幂等，避免每次全量生成。验证矩阵见 [A7](a7-test-build.md)。
 
 ### 验证项
 

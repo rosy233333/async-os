@@ -15,13 +15,13 @@ applies_to:
 
 # async-os 调度器适配计划
 
-> **本周先读：[跨仓一周工作安排](week-plan.md)**。含优先讨论项、合作者进度、D1–D7 排期和 M0–M6 验收建议。下文 C1+ 未开始指 vsched2 主仓基线，不含合作者分支；原 S 表仍是正式协议，调整待双方同步。
+> **当前进入阶段 A 设计收束**：按[周计划](week-plan.md)先评审 A1 与 A7 的构建部分，再评审 A2、A3、A4。合作者负责调度器，我们负责 OS 设计、实现和真实测例。第一版交付与联调通过分开记录；正式 S 表仍有效。
 
 > 本文只覆盖 **async-os 仓**为适配 vsched2 调度器重构所需的工作。vsched2 仓的修改仍由 [0003-scheduler-refactor](../../../../vsched2/doc/plans/0003-scheduler-refactor/README.md) 管理；两者分开计划、分开提交，通过接口契约和同步点协作。
 
 ## 背景与目标
 
-- vsched2 已完成阶段 A/B 并关闭 C0：设计文档为 `decided`，C1–C10 实施切片已评审；**C1+ 的代码尚未开始**，仓内代码仍是旧接口。OS 设计以 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 为准，不能以当前 vsched2 代码为准。
+- 调度器实现进度以[合作者仓库](https://github.com/lou-xia/vsched2)为准；目标以 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 为准。实际导出与设计不一致时记录差异，不能把中间实现直接当作最终契约。
 - async-os 现有旧版 vDSO 适配：`modules/trampoline/src/vsched2` 实现旧 `Task`/`TrapInfo`/`Context`；`Blocking`/`is_coroutine`/通用 `restore_context`/无参 `poll` 与目标不一致。
 - 用户态调度器尚未接入：`vdso/src/vsched2.rs` 为空；`ContextImpl::into_kernel` 在 kernel panic；`into_user` 仍直接 `raw_run_task`。
 - K、idle、接收队列尚未接入；关键测试只有旧二进制，`scripts/test/app_test.sh` 缺失。
@@ -32,9 +32,10 @@ applies_to:
 
 | 项 | 取值 | 说明 |
 |---|---|---|
-| async-os 基线 | `b3bd9c2` | 当前文档基线；代码自 `40ba018` 起未变 |
+| async-os 基线 | `vdso-test@4002759` | 本轮设计收束前快照；旧分析保留其原基线 |
 | vsched2 设计基线 | `merge-18` / `5e50625`；接口补充至 `bd6acc9` / tag `context-and-stack-model`（Q-072–Q-078 + 任务上下文/栈状态模型；Q-076 仍 open，OS 调用点需审计） | `os-contract.md` 与 `design/` 的结论以这些 commit 为准 |
-| vsched2 实现状态 | C0 已关闭，C1+ 未开始 | 不能据当前代码判断目标接口；O0 必须等 C1/C2 代码与接口 tag |
+| vsched2 实现候选 | [06242f31](https://github.com/lou-xia/vsched2/commit/06242f31efaeef532b94e60eb11f57eabcdcbbf0) | C1–C5 已提交，C5 部分待审核。可对照接口，不证明 OS 可运行；见[三类基线](sync-protocol.md#三类基线) |
+| vDSO 模板候选 | [dca791d9](https://github.com/rosy233333/vdso_crate_template/pull/16) | 本地生成器和调度器声明仍为 `5ed6e9c`。先核实实际 helper 与日志 ABI，不假定已切换 |
 | 接口契约版本 | 未冻结 | 每个 C 切片合入后打接口 tag；OS 只引用 tag/commit，不跟 `main` 浮动 |
 | 架构 | riscv64 | x86_64 本轮不评估 |
 | 用户态中断 | `privilege == 1` 未实现 | 不设计、不测试 |
@@ -90,7 +91,7 @@ applies_to:
 | A4 | idle 创建、登记、选择与 trap | [a4-idle.md](../../design/os-adaptation/a4-idle.md) | 只在内核设置；入口/栈/状态/中断约定明确 | A1–A3 | draft（Q-008 已关闭） |
 | A5 | 用户态调度器、用户 vtable、`into_user`/`into_kernel` | `a5-user-scheduler-context.md` | 每进程一个用户 Scheduler；不替内核选进程 | A1、A2、A3 | 未开始 |
 | A6 | VVAR 接收队列、跨进程唤醒、进程生命周期 | `a6-receive-queue-ipc.md` | 布局/容量/失败语义/优先级/清理明确 | A1、A2、A5 | 未开始 |
-| A7 | 测试分层、构建入口、旧测试处置 | `a7-test-build.md` | 每条设计有可执行验证；旧二进制有处置结论 | A1–A6 | 未开始 |
+| A7 | 测试分层、构建入口、旧测试处置 | [测试与构建](../../design/os-adaptation/a7-test-build.md) | 每条设计有可执行验证；旧二进制有处置结论 | 构建随 A1，场景随各设计 | draft（先覆盖内核） |
 
 ### 各项约束摘要
 
@@ -201,10 +202,10 @@ applies_to:
 
 ## 当前状态
 
-- 当前所在：阶段 A。A1–A4 已建立设计初稿（`draft`）；A5–A7 未开始；B/C 未开始。
+- 当前所在：阶段 A。A1–A4、A7 为初稿；A5/A6 本周优先明确内核可见边界，完整用户运行时与 IPC 业务另排。B/C 未开始。排期不等于批准缩减正式范围。
 - Q-001、Q-002、Q-008、Q-010 已由 vsched2 `884115f`–`bd6acc9` 的 Q-072/Q-075/Q-078/Q-074/Q-073 关闭；Q-004、Q-006、Q-011 已关闭。A1–A4 保持 `draft` 等待整篇评审。
 - 仍需收敛的有 Q-003（用户 bootstrap）、Q-005（priority 映射）、Q-009（旧测试二进制）、Q-012（handler 内子服务任务构造阻塞），见 [问题台账](../../questions.md)。Q-004（状态锁）与 Q-011（等待队列/Waker）已关闭。
-- 实现不在当前阶段：O0 需要 vsched2 C1/C2 的代码和接口 tag，当前 vsched2 只有 C0 设计结论。
+- Q-013（生成器与实际 helper）、Q-014（日志初始化与映射）列入 A1 评审。O0 仍要求接口 tag 和切片评审；固定 SHA 供设计核对，不自动放行代码开发。
 - 现有分析文档（`current-state.md`/`required-changes.md`/`test-plan.md`）是初步材料，基线早于 vsched2 C0；与契约冲突处（如 `trap_entry` 参数、idle 入口）以 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 A 设计为准，B 阶段会重新产出。
 - 本计划保持 `draft`，不写 C 实现步骤。
 
