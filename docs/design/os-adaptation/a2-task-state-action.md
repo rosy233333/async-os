@@ -244,12 +244,12 @@ Q-011 的结论（vsched2 D-007/Q-077，`244a29c`）：
 | K 的上下文 | `utrap_frame` 或通用上下文 | `StackCtx(CtxType::Interrupt)` | 与 `restore_trap_context`/`TrapInfo::from_task` 一致，避免 K 特判 |
 | 用户任务 | 内核 `TaskInner` + `utrap_frame` | 用户任务库/用户 vtable | 目标用户任务不在内核定义（A5） |
 
-### Q-005 优先级核对（12/21，待确认）
+### Q-005 优先级核对（已决定）
 
 - 当前代码：`TaskInner` 的 `SchedStatus` 默认 `SCHED_FIFO/1`（`modules/taskctx/src/task.rs:248-251`、`:289-292`）；`sched_setparam` 对 `SCHED_OTHER`/`BATCH`/`IDLE` 只接受 0，对 `FIFO`/`RR` 接受 1–99（`modules/syscall/src/syscall_task/imp/schedule.rs:169-188`）。vsched2 的优先级是 `0` 最高、`15` 最低（`build.rs:20-22`）。
-- A2 的内核 `Task` 只覆盖内核任务。建议直接返回 `sched_status.priority`，并把返回值限制在 0–15 之间：小于 0 取 0（当前字段是无符号整数，不会发生），大于 15 取 15；不在内核 vtable 做 POSIX 方向反转。这样默认内核任务从旧实现的 `0` 变为 `1`，handler 仍按 A3 取 `0`，K/idle 取最低；需确认这是预期顺序。
-- 因此，如果内核任务的 `sched_status.priority` 可能取到 16–99，它们都会按 15（最低优先级）处理。A2/O1 要先确认内核任务是否只使用 0–15；如果内核任务也会收到 POSIX 的 1–99，就不能直接使用这个范围。
-- 用户任务不在内核 vtable，用户可见的 POSIX 策略到 vsched2 的转换属于 A5：`SCHED_OTHER/BATCH/IDLE` 的 0 应映射到最低，`FIFO/RR` 的更大数值应映射到更小数值（例如 1 最低、99 最高）。不能把内核任务的直接映射复制到用户任务。
+- 12/21 检索当前 Rust 源码：任务构造只把默认优先级写为 `1`（`TaskInner::new`、`new_user` 两处）；没有把 16–99 硬编码到任何任务。`set_priority` 当前是返回 `false` 的占位实现；`sched_setparam` 仍可接受调用者运行时传入的 0 或 1–99。
+- 已决定：A2 的内核 `Task` 直接返回 `sched_status.priority`，并把返回值限制在 0–15 之间；大于 15 时按 15 处理（字段是无符号整数，小于 0 不会发生），不在内核 vtable 做 POSIX 方向反转。默认内核任务因此从旧实现的 `0` 变为 `1`，handler 仍按 A3 取 `0`，K/idle 取最低。
+- 用户任务不在内核 vtable。用户可见的 POSIX 策略到 vsched2 的转换属于 A5：`SCHED_OTHER/BATCH/IDLE` 的 0 映射到最低，`FIFO/RR` 的更大数值映射到更小数值（例如 1 最低、99 最高）。运行时 `sched_setparam` 的 16–99 不能直接作用于内核任务；A5/A2 后续要让该路径只写用户任务或做策略转换。
 
 ## OS 内部改动（供 B1 使用，不是实施步骤）
 
@@ -290,11 +290,10 @@ Q-011 的结论（vsched2 D-007/Q-077，`244a29c`）：
 1. **状态锁调用点审计**：契约要求所有 `state`/`set_state`/`set_action` 都在状态锁内；OS 旧代码仍有锁外调用，B1 要逐项审计（对应 vsched2 Q-076）。
 2. **Waker 生命周期**：OS 等待队列/定时器保存的 Waker 指向调度器任务；任务退出/队列销毁前必须注销，避免悬垂唤醒；同一阻塞周期只支持一个 Waker。
 3. **旧 `taskctx::wakeup_task` 调用点**：`signal.rs` 等仍有直接调用；A5 前必须区分内核任务/用户任务，不能继续用旧状态机。
-4. **priority 方向**：OS 现有 `SchedStatus.priority` 的 syscall 语义与 vsched2 “0 最高”可能相反；A2 只定义内核任务直接使用该字段，用户可见策略映射在 A5/后续切片显式转换。
-5. **K 的 TCB/栈**：K 使用独立内核栈和 `StackCtx`；A3 决定构造器和生命周期，`run_shadow_task` 的 `current_stack` 交接要单独验证。
-6. **`sstatus.SPP`**：trap frame 的 `sstatus` 必须来自 trap 入口；旧 `TrapFrame::init_user_context` 构造的帧不能用于 K。
-7. **旧用户任务路径**：`TaskInner::new_user`/`utrap_frame` 在 A5 前仍可能存在；B1 要逐个检查内核 vtable 调用点，避免误恢复。
-8. **`thread_stack` 的栈移交**：当前实现从 `StackCtx` 取出 `kstack` 并以裸指针交给调度器；目标 C4/C8 的栈所有权链和回收时机需要确认该指针代表哪个对象、谁负责回收、是否允许再次调用。B1/O1 必须给出结论。
+4. **K 的 TCB/栈**：K 使用独立内核栈和 `StackCtx`；A3 决定构造器和生命周期，`run_shadow_task` 的 `current_stack` 交接要单独验证。
+5. **`sstatus.SPP`**：trap frame 的 `sstatus` 必须来自 trap 入口；旧 `TrapFrame::init_user_context` 构造的帧不能用于 K。
+6. **旧用户任务路径**：`TaskInner::new_user`/`utrap_frame` 在 A5 前仍可能存在；B1 要逐个检查内核 vtable 调用点，避免误恢复。
+7. **`thread_stack` 的栈移交**：当前实现从 `StackCtx` 取出 `kstack` 并以裸指针交给调度器；目标 C4/C8 的栈所有权链和回收时机需要确认该指针代表哪个对象、谁负责回收、是否允许再次调用。B1/O1 必须给出结论。
 
 ## 相关文档
 
