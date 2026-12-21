@@ -27,13 +27,13 @@ status: draft
 
 | 范围 | 已完成/当前 | 下一步或阻塞 |
 |---|---|---|
-| 设计核对 | [A1](../../design/os-adaptation/a1-vdso-abi.md) 已核对生成链、helper、日志与当前 pin 的接口边界；[A2](../../design/os-adaptation/a2-task-state-action.md) 已核对 C2/C6 接口和优先级，Q-005 关闭；[A7](../../design/os-adaptation/a7-test-build.md) 已核对构建入口与验收边界 | A2 的 `thread_stack`/栈交接仍需 B1/O1 给出落点；A1/A2/A7 尚未标记 `decided` |
+| 设计核对 | [A1](../../design/os-adaptation/a1-vdso-abi.md) 已核对生成链、helper、日志与当前 pin 的接口边界；[A2](../../design/os-adaptation/a2-task-state-action.md) 已核对 C2/C6 接口和优先级，Q-005 关闭；[A7](../../design/os-adaptation/a7-test-build.md) 已核对构建入口与验收边界 | A2 的 `thread_stack`/栈交接已在 B1 列出，仍需 O1/C8 核对；A1/A2/A7 尚未标记 `decided` |
 | 上游调度器 | 合作者 `4f71a0d6` 已提供 C1–C6；C6 的 K/trap 内部路径可用但普通 trap 仍禁用，R-002 栈交接延后到 C8 | C7 handler、C8 选择/恢复及可运行版本；无接口 tag |
 | vDSO 与构建 | 本地模板和 vsched2 helper 都是 `dca791d9`；helper 策略已落地 | `scripts/gen-vdso.sh` 未实现，`vdso/build.rs` 仍在生成，`vdso_output` 仍是旧产物；T01 未执行 |
-| B/C 与验证 | B1–B4、C0 和 O0–O4 均未产出/未开始 | 完成内核任务组设计评审后，写 O0/O1 的 B1–B4 和 C 切片 |
+| B/C 与验证 | B1–B4 和 O0/O1 的 [C0](c0-slices.md) 已有初稿；O0–O4 未开始 | 评审 A1/A2/A7、B1–B4 和 C0；通过后再进入 O0/O1 实现 |
 | 阻塞/限制 | Q-012 仍开放；Q-014 的内核路径已定、用户映射留给 A5；用户来源 trap 和完整用户调度器不列入本周 | 不在本周通过改写影子任务模型解除 K 同核限制 |
 
-当前最先要做的是 A2 的栈语义和 A1/A2/A7 的内核任务组评审；按组门槛通过后再进入 O0/O1 的 B/C 与实现。
+当前最先要做的是 A2 的栈语义、A1/A2/A7 的整组评审，以及 B1–B4/C0 的评审；按组门槛通过后再进入 O0/O1 实现。
 
 ## 1. 起点与优先讨论的问题
 
