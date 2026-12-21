@@ -7,7 +7,7 @@
 | 文档 | 回答什么 | 状态 | 依赖 | 相关计划步骤 |
 |---|---|---|---|---|
 | [coroutine-model.md](coroutine-model.md) | 本项目的“协程”与一般协程的区别、栈所有权、函数入口的 async 包装特例 | draft（必读） | — | A2–A5、O1/O3/O5 |
-| [a1-vdso-abi.md](a1-vdso-abi.md) | vDSO/wrapper 如何生成，内核/用户两套 vtable 何时由谁初始化，入口与 VVAR 映射约定 | draft（Q-006 已关闭） | — | A1、O0 |
+| [a1-vdso-abi.md](a1-vdso-abi.md) | vDSO/wrapper 如何生成，内核/用户两套 vtable 何时由谁初始化，入口与 VVAR 映射约定 | draft（Q-006/Q-013 已关闭；Q-014 内核路径已定） | — | A1、O0 |
 | [a2-task-state-action.md](a2-task-state-action.md) | 内核 `Task` 实现的四态/action、状态锁、上下文类型、priority、wake data | draft（Q-004/Q-011 已关闭） | A1 | A2、O1 |
 | [a3-trap-k-handler.md](a3-trap-k-handler.md) | trap 入口、per-CPU K、handler 与子服务任务 | draft（Q-012） | A1、A2 | A3、O2/O3 |
 | [a4-idle.md](a4-idle.md) | per-CPU idle 的创建、登记、选择与中断 | draft（Q-008 已关闭） | A1–A3 | A4、O4 |

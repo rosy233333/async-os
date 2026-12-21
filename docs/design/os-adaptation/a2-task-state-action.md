@@ -24,6 +24,8 @@ applies_to:
 
 > **必读**：先读 [coroutine-model.md](coroutine-model.md)。本项目的协程与一般协程不同（平级上下文、栈所有权转移、函数入口可 async 包装）；按一般协程假设会写错栈和上下文。
 
+> **12/20 晚核对（C2 接口）**：合作者 `06242f31` 的 `Task` 还包含 `thread_stack`、`set_return_value`、`set_irq_state`/`get_irq_state`。当前 OS 已有前两项和 `set_pid`，没有 IRQ 存取方法。A2 已覆盖 IRQ 状态的字段和 `usize` 语义，但没有审定 `thread_stack` 在 C4/C8 栈所有权下的返回对象和转移责任；当前实现取出 `StackCtx.kstack` 后 `Box::into_raw`，不能直接当作目标语义。B1/O1 需列出并核对。
+
 ## 问题/目标/非目标
 
 **问题**：OS 现有 `Task` 实现把内部 `TaskState`（含 `Blocking`/`Waked`）直接映射给调度器，用 `is_coroutine`/通用 `restore_context`/无参 `poll`，并且 `is_kernel` 恒为 `true`、`priority` 恒为 `0`。旧 OS 的等待队列/定时器/唤醒路径直接设置 `Blocking`/`Waked`/`Ready`，与“状态由调度器设置”冲突。目标接口还需要 `context_type`、`set_wake_data`、IRQ 状态和状态锁。
@@ -285,6 +287,7 @@ Q-011 的结论（vsched2 D-007/Q-077，`244a29c`）：
 5. **K 的 TCB/栈**：K 使用独立内核栈和 `StackCtx`；A3 决定构造器和生命周期，`run_shadow_task` 的 `current_stack` 交接要单独验证。
 6. **`sstatus.SPP`**：trap frame 的 `sstatus` 必须来自 trap 入口；旧 `TrapFrame::init_user_context` 构造的帧不能用于 K。
 7. **旧用户任务路径**：`TaskInner::new_user`/`utrap_frame` 在 A5 前仍可能存在；B1 要逐个检查内核 vtable 调用点，避免误恢复。
+8. **`thread_stack` 的栈移交**：当前实现从 `StackCtx` 取出 `kstack` 并以裸指针交给调度器；目标 C4/C8 的栈所有权链和回收时机需要确认该指针代表哪个对象、谁负责回收、是否允许再次调用。B1/O1 必须给出结论。
 
 ## 相关文档
 
