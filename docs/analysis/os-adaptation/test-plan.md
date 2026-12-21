@@ -62,7 +62,8 @@ applies_to:
 | 用户态中断 | `privilege == 1` | 保持未实现；不误走 K |
 | K 跨核完成 | handler 在另一 CPU 完成，目标核睡眠 | 先写结果/Ready；不主动 IPI；目标核由时钟中断唤醒并恢复 K |
 | K 嵌套/再次 trap | K 恢复前再次 trap | 同核不出现第二个 K；新 trap 排队 |
-| handle 返回语义 | 简单/委派/失败 | `0` handler 唤醒；`1` handler 不唤醒；`-1` handler 暂时 panic；不 `block_on` |
+| handle 返回语义 | 简单/委派/失败 | `0` handler 唤醒；`1` 请求入队、handler 不唤醒、由服务派发任务创建子服务任务；`-1` handler 暂时 panic；不 `block_on` |
+| 委派请求与服务派发 | 多个 CPU 的 handler 同时委派、请求队列满、派发任务被创建路径阻塞 | handler 不进入任务创建路径；请求槽只含调度器传入的 trap 信息副本，自包含且不引用 TrapInfo；入队后由队列/派发任务/子服务任务持有；多个 handler 通过同一调度器阻塞队列唤醒一个全局派发任务，缓存/合并通知不丢失；满队列在入队前返回 `-1`；仅子服务任务调用一次 `complete_trap` |
 | 子服务任务 | 耗时/阻塞/跨 vspace | 只处理一条 TrapInfo；不访问 TrapWaitQueue；可阻塞/中断；从创建起属于目标 vspace；不在任务内切换 vspace；可以在一个 vspace 中创建属于另一个 vspace 的子服务任务 |
 
 ### T3：idle

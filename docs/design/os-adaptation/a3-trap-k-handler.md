@@ -12,13 +12,13 @@ applies_to:
 
 # A3：trap 入口、K 与 handler
 
-> 目标设计，不是现状。trap 入口参数、K 的取得、handler 登记和子服务任务语义以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 [trap 设计](../../../../vsched2/doc/design/trap.md) 为准。本文只决定 OS 侧实现。Q-001/Q-002/Q-010 已由 vsched2 `884115f`–`8181e14` 的 Q-072/Q-075/Q-078/Q-073 关闭；子服务任务构造路径的阻塞点升级为 Q-012（P0），A3 保持 `draft`。
+> 目标设计，不是现状。trap 入口参数、K 的取得、handler 登记和子服务任务语义以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 [trap 设计](../../../../vsched2/doc/design/trap.md) 为准。本文只决定 OS 侧实现。Q-001/Q-002/Q-010 已由 vsched2 `884115f`–`8181e14` 的 Q-072/Q-075/Q-078/Q-073 关闭；Q-012 已按下方可选方向 2 关闭：handler 不创建子服务任务，只把请求交给全局请求队列，由单个专用内核服务任务在 handler 外创建；该任务使用调度器阻塞队列等待多个 handler 的唤醒。A3 仍为 `draft`，待 C7 实际接口和整篇评审。
 >
 > **依据**：vsched2 设计基线 `merge-18` / `5e50625`；接口补充至 `bd6acc9` / tag `context-and-stack-model`（[Q-072–Q-078](../../../../vsched2/doc/questions.md)；协程/栈语义见 [task-model#任务上下文](../../../../vsched2/doc/design/task-model/design.md#任务上下文)）。其中 [Q-071](../../../../vsched2/doc/questions.md) 在 `5e50625` 将 `TrapWaitQueue` 移出 `Scheduler`，因此本文按 per-CPU 内核私有队列描述 handler，不按 `Scheduler` 成员描述。
 
 > **必读**：先读 [coroutine-model.md](coroutine-model.md)。本项目的协程与一般协程不同（平级上下文、栈所有权转移、函数入口可 async 包装）；按一般协程假设会写错栈和上下文。
 
-> **12/21 C6 核对**：合作者 `4f71a0d6` 已提供 C6 的 `register_shadow_task`、`current_shadow_task`、`TrapItem { trap_info, task, is_shadow }`、内核私有 K 槽和 `run_shadow_task` 路径，代码见 [C6 记录](https://github.com/lou-xia/vsched2/blob/4f71a0d67b376ff8803f875f16a9b29de98b5f22/doc/plans/0003-scheduler-refactor/c6-shadow-task.md)。普通 trap 仍被 C6 门禁拒绝，C7 handler/`complete_trap` 和 C8 选择循环未实现；C6 的栈交接问题 R-002 暂缓到 C8，R-006 也明确不能把 K 局部验证当作 trap 可运行。C6 的 39 项主机测试不覆盖真实硬件保存/恢复。A3 仍为 draft，Q-012 仍未关闭。
+> **12/21 C6 核对**：合作者 `4f71a0d6` 已提供 C6 的 `register_shadow_task`、`current_shadow_task`、`TrapItem { trap_info, task, is_shadow }`、内核私有 K 槽和 `run_shadow_task` 路径，代码见 [C6 记录](https://github.com/lou-xia/vsched2/blob/4f71a0d67b376ff8803f875f16a9b29de98b5f22/doc/plans/0003-scheduler-refactor/c6-shadow-task.md)。普通 trap 仍被 C6 门禁拒绝，C7 handler/`complete_trap` 和 C8 选择循环未实现；C6 的栈交接问题 R-002 暂缓到 C8，R-006 也明确不能把 K 局部验证当作 trap 可运行。C6 的 39 项主机测试不覆盖真实硬件保存/恢复。A3 仍为 draft；Q-012 已按下方可选方向 2 关闭，全局服务派发任务/请求队列和内核阻塞队列唤醒已定，C7 实际接口仍需核对。
 
 ## 问题/目标/非目标
 
@@ -29,6 +29,7 @@ applies_to:
 - 明确 trap 入口如何用 `sstatus.SPP`/`scause` 分类，并分别保存到 K、当前内核任务或走 `into_kernel` 快速路径；
 - 明确 per-CPU K 的 TCB、内核栈、状态、pid 和获取接口；
 - 明确 OS 需要的任务构造方式（handler 协程/线程；idle 用 async 包装现有协程创建函数）和 handler 的创建/登记；
+- 明确 handler 的委派请求、全局请求队列和单个专用内核服务任务的所有权、失败处理和唯一完成方（Q-012）；
 - 明确 `TrapInfo::from_task`/`handle`/`dealloc` 的生命周期和子服务任务；
 - 明确跨 vspace、跨核完成、用户态中断的边界；
 - 把需要 vsched2 补的接口集中列出；对应 Q-072–Q-075 已关闭。
@@ -41,7 +42,7 @@ applies_to:
 - 不实现 `privilege == 1` 的用户态中断；
 - 不在本文写实施步骤。
 
-**本轮限制**：现行 per-CPU K 设计规定 K 未完成时本核不运行用户任务，K 就绪后优先恢复原现场。因此 handler 和子服务任务不得等待只能由同核用户任务推进的工作；单核“K 等待同核另一用户任务”的场景不在本轮验收，也不在本轮通过影子任务迁移解除。Q-012（handler 内创建子服务任务是否阻塞）是独立问题，仍须在 O3 前决定。
+**本轮限制**：现行 per-CPU K 设计规定 K 未完成时本核不运行用户任务，K 就绪后优先恢复原现场。因此 handler 和子服务任务不得等待只能由同核用户任务推进的工作；单核“K 等待同核另一用户任务”的场景不在本轮验收，也不在本轮通过影子任务迁移解除。Q-012 已按可选方向 2 决定：创建不在 handler 内进行，由专用内核服务任务/请求队列在 handler 外完成；本限制仍不变。
 
 ## 现状（代码锚点）
 
@@ -115,7 +116,7 @@ async-os 中协程与线程是平级的，且可以互相转化：协程可以�
 - **登记**：`register_trap_handler(cpu_id, task) -> bool`；重复/非法登记返回 `false`；登记必须发生在任何 trap 入队前。
 - **运行**：循环从当前 CPU 的 `TrapWaitQueue` 取 `TrapItem`；队列空时阻塞在队列上；不切换 vspace；不做耗时/阻塞业务。`handle` 返回 `-1` 时暂时 panic。
 - **简单 trap**：`handle(task, is_shadow)` 返回 `0` 表示未委派、处理成功；由 handler 唤醒原任务。
-- **委派**：耗时、可能阻塞或目标 vspace 不同，调用 `TrapInfo::handle(task, is_shadow)` 创建子服务任务并返回 `1`；handler 不唤醒原任务；子服务任务完成后调用 `complete_trap(task, is_shadow)` 发布（Q-002/Q-075/Q-078）。
+- **委派**：耗时、可能阻塞或目标 vspace 不同，调用 `TrapInfo::handle(task, is_shadow)`；`handle` 只复制委派请求、放入全局请求队列并返回 `1`，由专用服务派发任务随后创建子服务任务；handler 不唤醒原任务；子服务任务完成后调用 `complete_trap(task, is_shadow)` 发布（Q-002/Q-075/Q-078/Q-012）。
 - **优先级**：建议 `HIGHEST_PRIORITY`（0），保证 trap 及时处理；它是内核任务，不参与用户进程优先级合并。
 - **pid/vspace**：初始 pid=0；唤醒未运行 handler 前由调度器按当前 K 的 vspace 设置 pid；handler 运行中不切换 vspace。
 
@@ -127,37 +128,63 @@ async-os 中协程与线程是平级的，且可以互相转化：协程可以�
 - 完成后调用 `complete_trap(task, is_shadow)`：K → `Ready`（不入队）；普通内核任务 → `Ready` + 入队；若原任务已 `Exited`，按状态机释放，不重复入队。
 - 持有原任务指针和 `is_shadow`；原任务/进程在完成前必须有效（Q-056）。
 
-### 子服务任务的构造（Q-007）
+### 服务派发任务与请求队列（Q-012，已关闭）
 
-Q-007 已关闭：子服务任务由 `TrapInfo::handle` 内部创建，不设置专门的构造接口，也不新增 vsched2 契约。
+Q-012 采用可选方向 2：**不在 handler 内创建子服务任务**。`TrapInfo::handle` 只把委派请求放入全局请求队列；专用的内核服务派发任务在 handler 之外创建一次性子服务任务。
 
-- `handle` 负责决定内联还是委派；委派时在内部创建只处理本条 TrapInfo 的子服务任务。
-- OS 内部可以按目标 pid 取 `Executor`、`page_table_token` 和内核任务构造器；这些是 OS 内部实现，不进入 vsched2 接口。
-- 现有创建路径含分配器/`sync::Mutex`/队列锁等阻塞点，见 Q-012；不能在 handler 内 `block_on`，需要无等待路径或把创建移出 handler。
-- `handle` 返回 `1` 时，handler 不唤醒原任务；子服务任务完成后调用 `complete_trap(task, is_shadow)` 发布（Q-002/Q-075/Q-078）。
+- **服务派发任务**：OS 启动时创建**一个**专用内核任务，不按 CPU 复制，也不绑定 CPU。它不是 handler、K、idle 或子服务任务；循环等待请求队列，取出请求后创建只处理该条 `TrapInfo` 的子服务任务。创建完成后不等待子服务任务运行，继续处理下一请求。
+- **请求队列**：全局唯一、固定容量、预分配槽的队列；所有 CPU 的 handler 是生产者，派发任务是消费者。handler 只在槽内保存调度器交给它的 trap 信息副本：OS `TrapInfo` 的负载（当前就是 `TrapFrame`）、`task`（空指针表示 `None`）和 `is_shadow`；不另存目标 vspace 标识，目标 vspace 由原任务的 pid 取得。handler 不分配，不调用任务创建、栈分配、`Executor::memory_set`、`signal_modules`、`PID2PC` 等创建路径，也不 `block_on`。入队使用不换出 handler 的短临界区或原子多生产者队列；不得为入队等待会阻塞的 OS 锁。
+- **槽大小与容量**：当前 RISC-V 下 `TrapFrame` 为 312 B，加上 `task` 指针和 `is_shadow` 后按对齐计为 328 B/槽；实现用 `size_of` 和编译期断言，不手写偏移。容量按当前每 CPU trap 队列上限 256 与 `CPU_NUM` 取：SMP=1 为 256 槽（约 82 KiB），SMP=4 为 1024 槽（约 328 KiB）。它覆盖所有 CPU 的 trap 队列同时被取空的最坏单波；后续持续积压仍可能耗尽，资源耗尽 panic 按既定策略接受。
+
+  请求槽的字段形状：
+
+  ```text
+  struct DelegatedTrap {
+      trap_info: TrapInfo,   // OS 的 TrapInfo 负载；当前为 TrapFrame（312 B）
+      task: *const (),       // null 表示 None，来自 TrapItem.task
+      is_shadow: bool,
+  }
+  ```
+- **等待与唤醒**：派发任务使用**调度器阻塞队列**等待；OS 在初始化时分配一个内核态的阻塞队列号并保持到关机。所有 CPU 的 handler 把请求放入全局请求队列后，对同一阻塞队列调用调度器唤醒接口；多个 handler 可以同时或重复唤醒同一个派发任务，通知计数会缓存或合并唤醒。handler 在释放请求队列锁之后才调用唤醒；派发任务在释放请求队列锁之后才 `block` 或创建子服务任务，不能在持队列锁时等待调度器锁或执行创建路径。handler 不把唤醒返回 `false` 当作失败；派发任务把每次唤醒只当作“请求队列可能非空”的提示，排空请求队列、确认空后再 `block`，不能假设一次唤醒恰好对应一条请求。缓存通知可能导致一次没有请求的唤醒，派发任务必须重新检查后继续阻塞。
+- **执行域**：handler 与派发任务都在内核态执行，并使用内核映射的那一份调度器阻塞队列，不是各用户进程的用户态阻塞队列；阻塞队列号由 OS 初始化时分配。该用法是调度器阻塞 API 的一个固定内核服务等待，不改变 Q-011/[A2](a2-task-state-action.md) 对一般 OS 等待对象使用 Waker 的结论。C7 实际接口到位后仍要复核 handler 确实在内核映射上执行。
+- **所有权与生命周期**：入队成功后请求归队列所有，handler 返回后不再访问；`TrapInfo` 的 Box 仍按本文的生命周期规则释放。请求内容必须自包含，不持有 `TrapInfo` 指针；队列、派发任务和子服务任务对原任务/进程的生命周期保证延续到子服务任务调用 `complete_trap`（I-12/Q-056）。派发任务把请求转交子服务任务后，仅由子服务任务调用一次 `complete_trap`；派发任务不发布、不等待完成。
+- **失败**：请求队列满或没有空槽时，`handle` 在转移所有权前返回 `-1`，不留下半入队请求；handler 按契约暂时 panic。入队成功后的子服务任务创建失败由派发任务作为内核错误 panic；接口没有异步失败回执，不能用虚假的 `complete_trap` 代替处理完成。这是已经接受的资源耗尽失败路径，不以阻塞换取等待空间。
+- **vspace**：派发任务不切换 vspace；对于带原任务的请求，它从原任务的 pid 取得目标 vspace，通过 OS 内部同步创建路径创建属于目标 vspace 的子服务任务。handler 不因派发请求切换 vspace。
+- **跨仓边界**：本方案不改变 vsched2 的 `TrapInfo::handle` 签名、`0`/`1`/`-1` 返回值或 `complete_trap` 语义；只把 OS 内部创建时机后移到派发任务。C7 只需保证分发的 trap 最终会处理，当前契约不要求 `handle` 返回 `1` 时子服务任务已经存在；C7/C8 实际代码到位后仍复核这一点。
+
+### 子服务任务的构造（Q-007/Q-012）
+
+Q-007 关于“不设置专门的 vsched2 构造接口、OS 内部按目标 pid 取得 `Executor`/`page_table_token`”的结论保持有效；Q-012 已将创建动作从 `TrapInfo::handle` 移到专用服务派发任务。
+
+- `handle` 仍负责决定内联还是委派；委派时只复制请求并放入全局请求队列。
+- 派发任务负责创建只处理本条 `TrapInfo` 的子服务任务；任务创建路径可以阻塞，因此不在 handler 内执行。
+- OS 内部按目标 pid 取得 `Executor`、`page_table_token` 和内核任务构造器；这些仍是 OS 内部实现，不进入 vsched2 接口。
+- 现有创建路径包含分配器/`sync::Mutex`/队列锁等阻塞点；这些路径只允许在派发任务中发生，不能在 handler 中。
+- `handle` 返回 `1` 表示请求已入队并交给派发流程，不表示子服务任务此刻已经创建；子服务任务完成后调用 `complete_trap(task, is_shadow)` 发布（Q-002/Q-075/Q-078）。
 
 ### handle 接口变更（新设计语义）
 
 | 项 | 旧 | 新 |
 |---|---|---|
 | 签名 | `handle(&self, task: Option<*const ()>)` | `handle(task: Option<*const ()>, is_shadow: bool) -> isize` |
-| 返回 | `()` | `0` 未委派/处理成功；`1` 已委派；`-1` 失败 |
-| 执行 | 内部 `block_on`，handler 等它完成 | 不阻塞；简单 trap 内联，耗时/阻塞/跨 vspace 创建子服务任务后立即返回 |
+| 返回 | `()` | `0` 未委派/处理成功；`1` 已委派且请求已入队；`-1` 失败 |
+| 执行 | 内部 `block_on`，handler 等它完成 | 不阻塞；简单 trap 内联；耗时/阻塞/跨 vspace 只复制请求、入队并立即返回，由派发任务创建子服务任务 |
 | 唤醒 | `handle` 返回后 handler 无条件唤醒原任务 | `0` 由 handler 唤醒；`1` 由子服务任务 `complete_trap` 发布；`-1` handler 暂时 panic |
 | `is_shadow` | 无 | 从 `TrapItem` 传入，子服务任务原样持有并传给 `complete_trap`，用于区分 K 与普通内核任务 |
-| TrapInfo 所有权 | handler 在 `handle` 返回后 `dealloc` | `handle` 委派时复制 `TrapFrame`/任务指针/`is_shadow`，不把 `TrapInfo` 指针交给子服务任务；handler 返回后可 `dealloc` |
-| 失败 | `block_on` 内 panic/阻塞 | 返回 `-1`，由 handler 暂时 panic；不留下半委派状态 |
+| TrapInfo 所有权 | handler 在 `handle` 返回后 `dealloc` | `handle` 委派时复制 `TrapFrame`/任务指针/`is_shadow` 到请求槽；请求由队列转交派发任务和子服务任务，不把 `TrapInfo` 指针交给它们；handler 返回后可 `dealloc` |
+| 失败 | `block_on` 内 panic/阻塞 | 入队前失败返回 `-1`，由 handler 暂时 panic，不留下半委派状态；入队后的创建失败由派发任务 panic |
 
 OS 侧实现约束：
 
-- `handle` 不能调用 `block_on`，也不能在内部等待锁/分配器（见 Q-012）；
+- `handle` 不能调用 `block_on`、任务创建、分配、栈分配或等待阻塞锁；只能投递预分配请求（见 Q-012）；
+- 子服务任务只由派发任务创建；handler 不取得创建路径锁，派发任务可以阻塞；
 - 内联条件必须同时满足“不耗时、不阻塞、目标 vspace 相同”；否则返回 `1`；
 - 子服务任务持有 `task`/`is_shadow` 后，task 的所有权按 `complete_trap` 约定转移，不能重复发布；
 - handler 只根据返回值处理，不自行检查 K 状态或重复唤醒。
 
-### handler 内创建子服务任务的阻塞点（Q-012）
+### handler 内创建子服务任务的阻塞点（Q-012，已关闭）
 
-Q-012 是 P0：`TrapInfo::handle` 在 handler 内被调用，handler 运行在 IRQ 关闭环境，不能阻塞。当前 OS 的任务创建路径存在以下可能阻塞点：
+Q-012 的背景是：`TrapInfo::handle` 在 handler 内被调用，handler 运行在 IRQ 关闭环境，不能阻塞。当时 OS 的任务创建路径存在以下可能阻塞点：
 
 | 步骤 | 代码锚点 | 阻塞性质 | 说明 |
 |---|---|---|---|
@@ -169,22 +196,21 @@ Q-012 是 P0：`TrapInfo::handle` 在 handler 内被调用，handler 运行在 I
 | 就绪队列 `push_task` | vsched2 `block_and_wake`/`Scheduler::push_task` | 队列 SpinMutex 自旋 | 不换出 handler，但可能在 IRQ 关闭下等待其它核 |
 | 跨 vspace 页表/token | `Executor` 构造/`page_table_token` | 读取/加锁 | 目标 vspace 创建路径可能加锁 |
 
-结论：**存在真实阻塞点**，因此升级为 Q-012；在 Q-012 关闭前，A3 不能认为“handler 创建子服务任务一定不阻塞”。
+结论：**存在真实阻塞点，不能在 handler 内直接创建**。12/21 决定采用可选方向 2：将“创建子服务任务”移出 handler，交给专用的内核服务派发任务/请求队列；handler 只入队并返回。具体模型见上文“服务派发任务与请求队列”，它保留“子服务任务只处理一条 TrapInfo 并调用 `complete_trap`”的现有契约。无等待创建、`try_lock` 降级和写回 vsched2 服务任务创建入口不作为本轮实现方向。
 
-可选方向：
+当时列出的可选方向是：
 
 1. 把任务创建改成 handler 内的无等待路径：预取/缓存 `Executor` 引用、避免 `sync::Mutex`、使用无锁分配/预分配 TCB；
-2. 将“创建子服务任务”移出 handler，交给一个专用的内核服务任务/请求队列；handler 只入队并返回；
+2. 将“创建子服务任务”移出 handler，交给专用内核服务任务/请求队列；handler 只入队并返回；
 3. 允许 handler 在极短临界区使用 `try_lock`/无等待原语，失败则降级为请求队列；
 4. 由 vsched2 提供 `complete_trap` 类似的服务任务创建入口（需契约评审）。
 
-选择哪个方向需要与 `TrapInfo::handle` 的返回语义（Q-002）和任务创建 API（Q-007）一起评审。
 ### TrapInfo 生命周期
 
 - `from_task(task)`：从 K 或当前内核任务的 `StackCtx(CtxType::Interrupt)` 复制 `TrapFrame` 到 Box；task 指针只在处理期间有效。
-- `handle(task, is_shadow)`：简单情况内联并返回 `0`；委派时把 `TrapFrame`、原任务指针、`is_shadow` 复制给子服务任务，**不复用** `self` 的 Box，返回 `1`；失败返回 `-1`。
-- `dealloc`：由 vsched2 在每个 `from_task` 实例上调用一次；如果 `handle` 已复制数据，`dealloc` 只释放 Box，不再影响子服务任务。
-- 不把 `TrapInfo` 指针传给子服务任务；避免 handler 返回后 vsched2 释放 TrapInfo 导致悬垂。
+- `handle(task, is_shadow)`：简单情况内联并返回 `0`；委派时把 `TrapFrame`、原任务指针、`is_shadow` 复制到请求槽并交给服务派发任务，**不复用** `self` 的 Box，返回 `1`；入队前失败返回 `-1`。
+- `dealloc`：由 vsched2 在每个 `from_task` 实例上调用一次；如果 `handle` 已复制数据，`dealloc` 只释放 Box，不再影响请求、派发任务或子服务任务。
+- 不把 `TrapInfo` 指针传给请求队列、派发任务或子服务任务；避免 handler 返回后 vsched2 释放 TrapInfo 导致悬垂。
 
 ## 规则与不变量
 
@@ -194,12 +220,15 @@ Q-012 是 P0：`TrapInfo::handle` 在 handler 内被调用，handler 运行在 I
 - **I-04 K 唯一**：每 CPU 一个 K；同一核在 K 未完成时不能产生第二个 K；K 的 `StackCtx` 必须为空才能保存新 trap，否则 panic。
 - **I-05 K 不入队**：K 不进入就绪/阻塞队列、不贡献优先级；handler 完成只把 K 置 `Ready`，由 `kschedule` 的 K `Ready` 分支恢复。
 - **I-06 handler 固定**：每 CPU 一个，启动时创建/登记，之后不再创建；`new_handler` 删除；handler 不阻塞、不切 vspace。
+- **I-06a handler 不创建任务**：`TrapInfo::handle` 不调用任务创建路径，不取得 `Executor::memory_set`/`signal_modules`/`PID2PC` 等创建锁；委派只复制自包含请求入队并返回。
+- **I-06b 服务派发任务**：全局共用一个专用内核服务任务，等待全局请求队列并创建子服务任务；它不是 handler，不访问 trap 队列，不调用 `complete_trap`，不等待子服务任务完成。
 - **I-07 handler 入口**：handler 从当前 CPU 的 trap 队列取项；入口不再接收 `Scheduler` 指针，C7 用 `register_trap_handler` 绑定队列（Q-073）。
 - **I-08 子服务任务**：只处理一条 TrapInfo，不访问 trap 队列，不属于 handler 池；从创建起属于目标 vspace，不在任务内切换 vspace。
+- **I-08a 请求队列**：所有 CPU 的 handler 是生产者、同一个派发任务是消费者；请求槽预分配，入队路径不阻塞；队列满在所有权转移前以 `-1` 返回；入队后请求归队列所有，handler 不再访问。派发任务等待调度器阻塞队列，handlers 通过同一队列的唤醒接口通知；一次唤醒不保证恰有一条请求。
 - **I-09 完成发布**：内联处理由 handler 唤醒；委派处理由子服务任务调用 `complete_trap(task, is_shadow)` 发布；同一 TrapInfo/任务只发布一次，不重复入队。
 - **I-10 跨核**：K 完成先写结果、置 `Ready`，不主动 IPI；目标核由时钟中断唤醒并恢复 K。
 - **I-11 用户态中断**：`SPP == 0` 且 `scause` 为中断时保持未实现；不能误走 K，也不能当成普通内核中断处理。
-- **I-12 生命周期**：TrapInfo 关联的任务/进程在完成前有效；`dealloc` 一次；子服务任务不持有 TrapInfo 指针。
+- **I-12 生命周期**：TrapInfo 关联的任务/进程在完成前有效；`dealloc` 一次；请求队列、派发任务和子服务任务不持有 TrapInfo 指针；入队后的请求必须由队列/派发任务/子服务任务延续所需的任务和进程生命周期到 `complete_trap`。
 
 ## 路径/时序
 
@@ -231,12 +260,20 @@ Q-012 是 P0：`TrapInfo::handle` 在 handler 内被调用，handler 运行在 I
 
 ### handler
 
-1. 启动时 OS 创建每 CPU handler 并 `register_trap_handler`；
+1. 启动时 OS 创建每 CPU handler 并 `register_trap_handler`；同时创建全局请求队列、单个服务派发任务，并分配它等待的调度器阻塞队列号；
 2. handler 进入“取 TrapItem”循环；队列空则阻塞；
 3. 取到 TrapItem 后判断耗时/阻塞/vspace；
 4. `TrapInfo::handle` 返回 `0`：未委派，由 handler 唤醒原任务；
-5. 返回 `1`：已委派给子服务任务；handler 不唤醒，回到循环；
+5. 返回 `1`：请求已入队，由服务派发任务创建子服务任务；handler 不唤醒，回到循环；
 6. 返回 `-1`：处理失败，handler 暂时 panic。
+
+### 委派请求入队与服务派发
+
+1. handler 调用 `TrapInfo::handle`；需要委派时，`handle` 把快照写入一个预分配请求槽、发布到全局请求队列，并调用调度器阻塞队列的唤醒接口，返回 `1`；
+2. handler 不唤醒原任务，立即回到取 TrapItem 的循环；它不等待任务创建，也不等待派发任务；其它 CPU 的 handler 也可以同时向同一队列发布请求并唤醒同一派发任务；
+3. 服务派发任务从多个 handler 共用的调度器阻塞队列醒来，排空请求队列；缓存通知可能造成一次没有请求的唤醒，此时重新 `block`。对取到的请求，派发任务在 handler 之外根据原任务的 pid 取得目标 vspace，创建只处理本条 `TrapInfo` 的子服务任务；如果创建路径阻塞，派发任务可以等待，后续请求在队列中排队；
+4. 请求转交子服务任务后，派发任务继续取下一请求，不等待子服务任务运行或完成；
+5. 子服务任务完成后调用 `complete_trap` 并退出；handler 和派发任务都不再发布该任务。
 
 ### 子服务任务完成
 
@@ -256,24 +293,26 @@ Q-012 是 P0：`TrapInfo::handle` 在 handler 内被调用，handler 运行在 I
 | K 创建/登记 | 无 | `register_shadow_task(cpu_id, task) -> bool`；`current_shadow_task()` 返回已登记 K（Q-072） | OS 创建 TCB/栈，调度器校验并保存 per-CPU 指针 |
 | handler 创建 | `TrapInfo::new_handler` 动态创建 | OS 创建每 CPU handler，`register_trap_handler(cpu_id, task) -> bool` 登记；删除 `new_handler` | handler 数量固定，避免运行期创建 |
 | handler 入口 | `trap_handler(scheduler)` | 不再接收 `Scheduler` 指针；C7 用 `register_trap_handler` 绑定当前 CPU 的 trap 队列（Q-073） | `TrapWaitQueue` 已移出 `Scheduler` |
-| `TrapInfo::handle` | `handle(&self, task)`，`block_on` | `handle(task, is_shadow) -> isize`：`0` 未委派/handler 唤醒，`1` 已委派/子服务任务调用 `complete_trap`，`-1` 失败/暂时 panic（Q-075/Q-078） | handler 不能阻塞；`is_shadow` 区分 K 与普通内核任务 |
+| `TrapInfo::handle` | `handle(&self, task)`，`block_on` | `handle(task, is_shadow) -> isize`：`0` 未委派/handler 唤醒，`1` 请求已入队/派发任务随后创建子服务任务，`-1` 失败/暂时 panic（Q-012/Q-075/Q-078） | handler 不能阻塞；`is_shadow` 区分 K 与普通内核任务；任务创建留在派发任务 |
 | `TrapInfo::complete_trap` | 无 | 子服务任务调用 `complete_trap(task, is_shadow) -> bool`；K 只置 `Ready`、不入队，普通内核任务置 `Ready` 并入队；重复/已退出返回 `false`（Q-078） | OS 不直接置 K 状态；发布所有权转移 |
 | `TrapInfo::from_task` | 读 `taskctx::Task::trap_frame` | 语义不变；传入 K 或内核任务 | K 是内核任务，不需要特殊分支 |
-| `TrapInfo::dealloc` | 释放 Box | 语义不变；`handle` 委派时复制数据，不引用 `self` | 避免 handler 返回后悬垂 |
-| OS 任务构造 | 只有协程构造 | 现有协程创建函数 + `async move` 包装普通函数入口；不新增线程构造器 | 协程/线程平级；idle/handler 都适用 async 包装 |
-| 跨 vspace 子服务 | 无 | 由 `TrapInfo::handle` 内部创建；不新增专门构造接口（Q-007 已关闭） | 子服务从创建起属于目标 vspace；构造是 handle 的内部实现 |
+| `TrapInfo::dealloc` | 释放 Box | 语义不变；`handle` 委派时复制到请求槽，不引用 `self` | 避免 handler 返回后悬垂 |
+| OS 任务构造 | 只有协程构造 | 现有协程创建函数 + `async move` 包装普通函数入口；不新增线程构造器 | 协程/线程平级；handler/派发任务/子服务任务都适用 async 包装 |
+| 子服务任务创建位置 | 由 `TrapInfo::handle` 内部创建 | handler 只复制请求入队；专用服务派发任务创建子服务任务 | 创建路径可能阻塞，不能进入 IRQ 关闭的 handler（Q-012） |
+| 服务派发等待 | 无 | OS 创建一个全局派发任务和请求队列，并用调度器阻塞队列等待；多个 handler 唤醒同一阻塞队列 | 多个 handler 可共同通知一个消费者；不新增 vsched2 API（Q-012） |
+| 跨 vspace 子服务 | 无 | 由 handler 入队、服务派发任务创建；不新增专门构造接口（Q-007/Q-012） | 子服务从创建起属于目标 vspace；构造在 handler 外完成 |
 | `TrapItem.is_shadow` | 无 | vsched2 内部标记 | handler 判断 K 与普通内核任务 |
 
 ## 未决 Q 与风险
-Q-001/Q-002/Q-007/Q-010 已关闭；Q-012 仍 open。以下是未决项和实现风险。
+Q-001/Q-002/Q-007/Q-010/Q-012 已关闭。以下是实现风险；A3 仍为 `draft`，待 C7 实际接口和整篇评审。
 
 | 风险 | 内容 | 影响 |
 |---|---|---|
 | 1 | K 的栈和 `run_shadow_task` 的 `current_stack` 交接错误 | 可能覆盖调度器栈或用户现场 |
 | 2 | 子服务任务与 TrapInfo/原任务生命周期不一致 | 悬垂指针/重复唤醒 |
-| Q-012 | handler 内创建子服务任务存在分配器/`sync::Mutex`/队列锁阻塞点 | handler 变相阻塞；需选择无等待路径或移出 handler |
-| 4 | 用户态中断未实现但硬件可能产生 | 误走 K 或 panic；需要显式屏蔽/断言 |
-| 5 | `complete_trap` 所有权/重复调用：子服务任务发布后继续使用 task 指针或重复发布 | 悬垂/重复入队；按契约“发布后不得使用”并加测试 |
+| 3 | 用户态中断未实现但硬件可能产生 | 误走 K 或 panic；需要显式屏蔽/断言 |
+| 4 | `complete_trap` 所有权/重复调用：子服务任务发布后继续使用 task 指针或重复发布 | 悬垂/重复入队；按契约“发布后不得使用”并加测试 |
+| 5 | 全局请求队列容量、单个派发任务阻塞，以及多个 handler 共用调度器阻塞队列的唤醒竞态 | 队列满导致 handler `-1` panic；派发任务长期阻塞会积压请求；缓存/合并通知可能产生无请求的唤醒；需与 C7/C8 内核阻塞队列执行域和接口核对，并做多核压力验证 |
 
 ## 验证
 | 测试 | 场景 | 期望 |
@@ -284,12 +323,16 @@ Q-001/Q-002/Q-007/Q-010 已关闭；Q-012 仍 open。以下是未决项和实现
 | 用户中断 | `SPP=0` + 中断 | 未实现路径明确；不误走 K |
 | K 复用 | 连续两次用户 trap | 第二次前 K 的 `StackCtx` 已取走；无嵌套 K |
 | handler 数量 | 启动后检查 | 每 CPU 一个；重复登记失败；`new_handler` 不存在 |
-| handler 创建子服务 | 委派 trap 时构造子服务任务 | Q-012 定稿后验证：分配器/`sync::Mutex`/队列锁不换出 handler；否则走请求队列/无等待路径 |
-| handle 返回语义 | 简单/委派/失败 | 0：handler 唤醒；1：handler 不唤醒、子服务任务 `complete_trap`；-1：handler 暂时 panic |
+| 服务派发任务数量 | 启动和代码检查 | 全局一个；不按 CPU 复制，不绑定 CPU；请求队列只有一个消费者 |
+| handler 委派 | 委派 trap，任务创建路径可能阻塞 | handler 只复制并入队，不进入任务创建路径、不等待创建锁、不换出；派发任务创建子服务任务 |
+| 请求槽与容量 | 编译期检查及启动检查 | 槽含 `TrapInfo` 负载、`task`、`is_shadow`；当前 RISC-V 为 328 B；容量按 `CPU_NUM` 和 trap 队列上限计算并核对内存数字 |
+| 请求队列/派发任务 | 多个 CPU 的 handler 同时委派、队列满、创建路径长时间阻塞 | handler 不等待；已入队请求不丢失；满队列在入队前返回 `-1`，无半状态；入队后的创建失败 panic；派发任务恢复后逐条创建 |
+| 阻塞队列唤醒 | 多个 handler 同时或重复唤醒同一派发任务 | 唤醒被缓存或合并，不丢失；派发任务排空请求队列后才 `block`，偶发无请求唤醒后重新阻塞；不重复创建子任务 |
+| handle 返回语义 | 简单/委派/失败 | 0：handler 唤醒；1：请求入队、handler 不唤醒、派发任务创建、子服务任务 `complete_trap`；-1：handler 暂时 panic |
 | complete_trap | K/普通内核任务/重复调用 | K 只置 Ready 不入队；普通内核任务入队；重复/已退出返回 false |
 | 子服务 | 耗时/阻塞/跨 vspace | 只处理一条 TrapInfo；不访问队列；完成后唤醒一次 |
 | 跨核 K | handler 在其它核完成 | 先写结果/Ready；不主动 IPI；目标核时钟中断恢复 |
-| 生命周期 | 处理期间任务退出/进程销毁 | TrapInfo/任务/进程引用有效；`dealloc` 一次 |
+| 生命周期 | 处理期间任务退出/进程销毁；handler 返回后队列仍有请求 | TrapInfo/任务/进程引用有效；`dealloc` 一次；请求自包含且不引用 TrapInfo |
 
 ## 相关文档
 - [设计索引](README.md)

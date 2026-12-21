@@ -222,6 +222,8 @@ Q-011 的结论（vsched2 D-007/Q-077，`244a29c`）：
 
 `taskctx::wakeup_task` 和 OS 侧 Waker 不再用于调度器任务；`task_api::block_current` 改为“注册 Waker + 重新检查条件 + `park_current()`”。
 
+Q-012 的补充：[A3](a3-trap-k-handler.md) 的专用内核服务派发任务直接等待**一个调度器阻塞队列**，由所有 CPU 的 handler 通过同一队列通知唤醒；这是多个生产者通知一个固定等待任务的特例。它不改变上述一般 OS 等待队列使用 Waker 的结论，也不把一般对象等待搬到 block queue。
+
 ## 接口影响
 
 | 项 | 旧 | 新 | 理由 |
@@ -299,7 +301,7 @@ Q-011 的结论（vsched2 D-007/Q-077，`244a29c`）：
 5. **`sstatus.SPP`**：O1 的 `restore_trap_context` 已按 `sstatus.SPP` 选择 `preempt_return`/`user_return`；K 的用户 trap 帧来源和真实恢复仍由 A3/C8 验证。
 6. **旧用户任务路径**：`TaskInner::new_user`/`utrap_frame` 在 A5 前仍可能存在；B1 要逐个检查内核 vtable 调用点，避免误恢复。
 7. **`thread_stack` 的栈移交**：O1 只保留现有接口实现以完成编译；从 `StackCtx` 取出 `kstack` 并以裸指针交给调度器的语义尚未审定。C4/C8 需要确认该指针代表哪个对象、谁负责回收、是否允许再次调用；不能用本组的编译通过替代。
-8. **handler 与旧用户路径**：`TrapInfo::handle` 只完成 C6 签名适配，仍保留旧的阻塞调用并返回 0；C7/A3/Q-012 才定义真正的非阻塞处理、委派和唯一完成方。`taskctx::wakeup_task` 与 executor 退出/异步 syscall 的旧状态路径不在 O1 验收范围内。
+8. **handler 与旧用户路径**：`TrapInfo::handle` 只完成 C6 签名适配，仍保留旧的阻塞调用并返回 0；C7/A3 才实现真正的非阻塞处理、委派和唯一完成方（Q-012 已按 A3 可选方向 2 决定由服务派发任务/请求队列创建子服务任务）。`taskctx::wakeup_task` 与 executor 退出/异步 syscall 的旧状态路径不在 O1 验收范围内。
 
 ## 相关文档
 

@@ -72,10 +72,10 @@ O0 必须先做，否则旧 wrapper 的函数偏移和 vtable 参数会与新 vs
 |---|---|
 | 文件 | `modules/trampoline/src/vsched2/mod.rs`、`modules/trampoline/src/init_api.rs`、`modules/executor/src/*` |
 | 现状 | `TrapInfo::new_handler` 动态 `KERNEL_EXECUTOR.new_ktask`；`TrapInfo::handle` 用 `block_on(vsched2_trap_handle)`，会阻塞；没有 boot 时每 CPU 一个 handler 的固定池 |
-| 目标 | 启动阶段每 CPU 创建一个 handler（固定队列 cpuid，不阻塞，循环取 TrapInfo）；`TrapInfo::handle(task, is_shadow) -> isize`：`0` 未委派/handler 唤醒，`1` 已委派/子服务任务调用 `complete_trap`，`-1` 失败暂时 panic；耗时/阻塞/跨 vspace 由 `handle` 创建子服务任务；子服务任务只处理一条 TrapInfo，不访问 `TrapWaitQueue`，可阻塞/中断，从创建起属于目标 vspace，不在任务内切换 vspace，可以在一个 vspace 中创建属于另一个 vspace 的子服务任务 |
-| 子项 | 1. `init_vsched2` 为每个 CPU 创建 handler；2. `TrapInfo::handle` 不 `block_on`，改为 inline 或 spawn 子服务任务；3. 子服务任务持有 TrapFrame/TrapInfo 的拷贝或所有权；4. handler/任务的 CPU 亲和性（`TaskInner.cpu_set`） |
+| 目标 | 启动阶段每 CPU 创建一个 handler（固定队列 cpuid，不阻塞，循环取 TrapInfo）；另创建一个全局专用内核服务派发任务和一个全局请求队列。`TrapInfo::handle(task, is_shadow) -> isize`：`0` 未委派/handler 唤醒，`1` 请求已入队/派发任务随后创建子服务任务，`-1` 失败暂时 panic；耗时/阻塞/跨 vspace 的创建不在 handler 内完成，handler 只复制请求入队并返回；派发任务创建的子服务任务只处理一条 TrapInfo，不访问 `TrapWaitQueue`，可阻塞/中断，从创建起属于目标 vspace，不在任务内切换 vspace，可以在一个 vspace 中创建属于另一个 vspace 的子服务任务（Q-012 方向 2） |
+| 子项 | 1. `init_vsched2` 为每个 CPU 创建 handler，并创建单个全局服务派发任务、全局请求队列和一个内核态调度器阻塞队列；2. `TrapInfo::handle` 不 `block_on`、不调用任务创建路径，只复制调度器给出的 trap 信息并入队；3. 派发任务通过调度器阻塞队列被多个 handler 唤醒，在 handler 外创建子服务任务并转移 TrapFrame/TrapInfo 的拷贝或所有权；4. handler/子服务任务的 CPU 亲和性（`TaskInner.cpu_set`）；全局派发任务不按 CPU 复制；5. 请求槽大小与容量、队列满、派发任务阻塞、多个 handler 共用阻塞队列的唤醒竞态 |
 | 理由 | 目标 I-02/I-13：handler 不阻塞；阻塞/跨 vspace 必须移出 handler，否则 trap 队列会卡住 |
-| 验证 | 简单系统调用 inline；缺页/阻塞在子服务任务；跨 vspace trap 由目标 vspace 子服务任务处理；handler 数量 = CPU 数 |
+| 验证 | 简单系统调用 inline；handler 委派不进入任务创建路径、不等待；缺页/阻塞在子服务任务；跨 vspace trap 由目标 vspace 子服务任务处理；单个全局派发任务接收所有 CPU 的请求；请求队列满/派发阻塞的失败路径；handler 数量 = CPU 数 |
 | 依赖 | O2 |
 
 ## O4：idle 任务
