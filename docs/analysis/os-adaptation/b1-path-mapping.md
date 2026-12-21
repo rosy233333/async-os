@@ -1,5 +1,5 @@
 ---
-status: draft
+status: reviewed
 applies_to:
   - scripts
   - vdso
@@ -14,7 +14,7 @@ applies_to:
 
 # B1：内核任务组的路径映射（O0/O1）
 
-> 范围：A1、A2、A7 形成的内核任务组，对应 O0/O1。A3–A6 的 B 文档由 trap/idle 组和用户边界另补，不在本文。基线：async-os 代码 `c8653c3`、当前文档 `439ad01`；vsched2 B-API `4f71a0d6`；vDSO 模板 `dca791d9`。A1/A2/A7 仍是 draft，本文只给出路径和差异。
+> 范围：A1、A2、A7 形成的内核任务组，对应 O0/O1。A3–A6 的 B 文档由 trap/idle 组和用户边界另补，不在本文。基线：async-os 代码 `c8653c3`、当前文档 `439ad01`；vsched2 B-API `4f71a0d6`；vDSO 模板 `dca791d9`。A1/A2/A7 已于 2026-12-21 通过组评审，本文与 B2–B4 作为 O0/O1 实施输入。
 
 ## 入口链
 
@@ -60,4 +60,4 @@ scripts/gen-vdso.sh（目标，尚缺）
 
 ## 下一步
 
-本表与 [B2](b2-interface-changes.md) 的接口差异、[B3](b3-change-inventory.md) 的改动依赖、[B4](b4-validation.md) 的验证编号一起使用。A1/A2/A7 需要先完成整篇评审，O0/O1 才进入 C0 实施。
+本表与 [B2](b2-interface-changes.md) 的接口差异、[B3](b3-change-inventory.md) 的改动依赖、[B4](b4-validation.md) 的验证编号一起使用。A1/A2/A7、B1–B4 和 [C0](../../plans/0001-scheduler-adaptation/c0-slices.md) 已于 2026-12-21 评审通过，O0/O1 按 C0 实施。

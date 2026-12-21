@@ -1,5 +1,5 @@
 ---
-status: draft
+status: decided
 ---
 
 # A7：内核适配的构建与测试

@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 applies_to:
   - scripts
   - vdso
@@ -13,11 +13,11 @@ applies_to:
 
 # C0：内核任务组实施切片（首轮）
 
-> 本文件是 async-os 阶段 C 的首轮切片，只覆盖 O0/O1。路径与差异见 [B1](../../analysis/os-adaptation/b1-path-mapping.md)，接口见 [B2](../../analysis/os-adaptation/b2-interface-changes.md)，依赖见 [B3](../../analysis/os-adaptation/b3-change-inventory.md)，测试见 [B4](../../analysis/os-adaptation/b4-validation.md)。A1/A2/A7 仍为 draft，本文件不是开始实现的授权。
+> 本文件是 async-os 阶段 C 的首轮切片，只覆盖 O0/O1。路径与差异见 [B1](../../analysis/os-adaptation/b1-path-mapping.md)，接口见 [B2](../../analysis/os-adaptation/b2-interface-changes.md)，依赖见 [B3](../../analysis/os-adaptation/b3-change-inventory.md)，测试见 [B4](../../analysis/os-adaptation/b4-validation.md)。2026-12-21 用户确认 A1/A2/A7、B1–B4 和本切片均已评审通过，可按此开始 O0/O1 实施。
 
 ## 门禁与交付边界
 
-- 进入本文件前：A1/A2/A7 按组完成整篇评审；B1–B4 已评审；C0 本身经用户确认。
+- 进入本文件前：A1/A2/A7 按组完成整篇评审；B1–B4 已评审；C0 本身经用户确认。以上条件已于 2026-12-21 满足。
 - O0/O1 共享一个编译边界：O0 只更新生成链和 wrapper，旧 OS `Task` 实现可能暂时无法通过编译；O1 完成后才能声明 OS 内核任务适配可编译。不能把 O0 单独当作可运行 OS 版本。
 - 本组不包含 C7 handler、C8 调度循环/Context/完整栈交接、C9 idle 和 C10 收尾。真实线程/协程运行验收要等 C8 的 B-RUN。
 - 用户来源 trap、用户任务库、接收队列和完整用户调度器不在本组。

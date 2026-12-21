@@ -1,5 +1,5 @@
 ---
-status: draft
+status: decided
 applies_to:
   - vdso/build.rs
   - vdso/src/lib.rs

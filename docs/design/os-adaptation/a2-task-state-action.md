@@ -1,5 +1,5 @@
 ---
-status: draft
+status: decided
 applies_to:
   - modules/trampoline/src/vsched2/mod.rs
   - modules/trampoline/src/vsched2/task.rs

@@ -1,5 +1,5 @@
 ---
-status: draft
+status: active
 applies_to:
   - modules/trampoline
   - modules/taskctx
@@ -15,7 +15,7 @@ applies_to:
 
 # async-os 调度器适配计划
 
-> **当前进入阶段 A 设计收束**：按[周计划](week-plan.md)先评审 A1 与 A7 的构建部分，再评审 A2、A3、A4。合作者负责调度器，我们负责 OS 设计、实现和真实测例。第一版交付与联调通过分开记录；正式 S 表仍有效。
+> **当前进入阶段 C 实施（内核任务组）**：A1/A2/A7、B1–B4 与 O0/O1 的 [C0](c0-slices.md) 已于 2026-12-21 评审通过；先完成 O0 生成链，再完成 O1 接口适配。合作者负责调度器，我们负责 OS 设计、实现和真实测例；第一版交付与联调通过分开记录，正式 S 表仍有效。
 
 > 本文只覆盖 **async-os 仓**为适配 vsched2 调度器重构所需的工作。vsched2 仓的修改仍由 [0003-scheduler-refactor](../../../../vsched2/doc/plans/0003-scheduler-refactor/README.md) 管理；两者分开计划、分开提交，通过接口契约和同步点协作。
 
@@ -94,13 +94,13 @@ applies_to:
 
 | 步骤 | 要决定什么 | 产出 | 完成标准 | 依赖 | 状态 |
 |---|---|---|---|---|---|
-| A1 | vDSO 生成、两套 vtable、入口 ABI、VVAR 映射 | [a1-vdso-abi.md](../../design/os-adaptation/a1-vdso-abi.md) | 生成链可复现；初始化点/入口/映射有唯一约定 | — | draft（Q-006/Q-013 已关闭；Q-014 内核路径已定） |
-| A2 | Task 四态/action、状态锁、用户/线程 Waker、priority | [a2-task-state-action.md](../../design/os-adaptation/a2-task-state-action.md) | 旧→新→理由完整；内核/K/idle 的判定明确 | A1 | draft（Q-004/Q-005/Q-011 已关闭） |
+| A1 | vDSO 生成、两套 vtable、入口 ABI、VVAR 映射 | [a1-vdso-abi.md](../../design/os-adaptation/a1-vdso-abi.md) | 生成链可复现；初始化点/入口/映射有唯一约定 | — | decided（2026-12-21 组评审通过；Q-006/Q-013 已关闭，Q-014 内核路径已定） |
+| A2 | Task 四态/action、状态锁、用户/线程 Waker、priority | [a2-task-state-action.md](../../design/os-adaptation/a2-task-state-action.md) | 旧→新→理由完整；内核/K/idle 的判定明确 | A1 | decided（2026-12-21 组评审通过；Q-004/Q-005/Q-011 已关闭） |
 | A3 | trap 入口、per-CPU K、handler/子服务任务 | [a3-trap-k-handler.md](../../design/os-adaptation/a3-trap-k-handler.md) | 入口参数、K 所有权、handler 创建/登记、生命周期明确 | A1、A2 | draft（Q-012） |
 | A4 | idle 创建、登记、选择与 trap | [a4-idle.md](../../design/os-adaptation/a4-idle.md) | 只在内核设置；入口/栈/状态/中断约定明确 | A1–A3 | draft（Q-008 已关闭） |
 | A5 | 用户态调度器、用户 vtable、`into_user`/`into_kernel` | `a5-user-scheduler-context.md` | 每进程一个用户 Scheduler；不替内核选进程 | A1、A2、A3 | 未开始 |
 | A6 | VVAR 接收队列、跨进程唤醒、进程生命周期 | `a6-receive-queue-ipc.md` | 布局/容量/失败语义/优先级/清理明确 | A1、A2、A5 | 未开始 |
-| A7 | 测试分层、构建入口、旧测试处置 | [测试与构建](../../design/os-adaptation/a7-test-build.md) | 每条设计有可执行验证；旧二进制有处置结论 | 构建随 A1，场景随各设计 | draft（先覆盖内核） |
+| A7 | 测试分层、构建入口、旧测试处置 | [测试与构建](../../design/os-adaptation/a7-test-build.md) | 每条设计有可执行验证；旧二进制有处置结论 | 构建随 A1，场景随各设计 | decided（2026-12-21 组评审通过；先覆盖内核） |
 
 ### 各项约束摘要
 
@@ -152,7 +152,7 @@ applies_to:
 
 ## 阶段 C：实施切片
 
-阶段 C 的步骤由 B 的改动清单和依赖生成，当前不预设实现步骤。C 的入口是 C0：写 [c0-slices.md](c0-slices.md) 并评审。本轮按实施组放行时，可先写并评审本组 O 切片的 C0 条目，不必等全量 A/B/C 完成；全量 `c0-slices.md` 可随后汇总。首个组的切片评审通过后，本计划可从 `draft` 改为 `active`，未评审的切片不得开工；当前已有 O0/O1 的 C0 初稿，但仍未通过评审。
+阶段 C 的步骤由 B 的改动清单和依赖生成，当前不预设实现步骤。C 的入口是 C0：写 [c0-slices.md](c0-slices.md) 并评审。本轮按实施组放行，可先写并评审本组 O 切片的 C0 条目，不必等全量 A/B/C 完成；全量 `c0-slices.md` 可随后汇总。内核任务组的 A1/A2/A7、B1–B4 和 O0/O1 的 C0 已于 2026-12-21 通过评审，计划转为 `active` 并开始 O0/O1；未评审的切片仍不得开工。
 
 候选切片只用于说明粒度，不是承诺顺序：
 
@@ -228,13 +228,13 @@ applies_to:
 
 ## 当前状态
 
-- 当前所在：阶段 A 设计收束，内核任务组（A1/A2/A7）。B1–B4 和 O0/O1 的 [C0](c0-slices.md) 已有初稿，等待整组评审；A5/A6 本周只明确内核可见边界，完整用户运行时与 IPC 业务另排。本计划保持 `draft`，尚未批准进入 C 实施。
+- 当前所在：阶段 C 实施，内核任务组（O0→O1）。A1/A2/A7、B1–B4 和 O0/O1 的 [C0](c0-slices.md) 已于 2026-12-21 通过评审；A5/A6 本周只明确内核可见边界，完整用户运行时与 IPC 业务另排。本计划已转为 `active`，未评审的后续切片不得开工。
 - **开工决定（2026-12-20）**：用户批准固定 SHA 作为 B-API、按实施组放行 A/B/C；本周不验收用户来源 trap，最小用户入口由用户负责。K 未完成时本核不运行用户任务作为已知限制，下一轮才讨论影子任务迁移。
 - Q-001、Q-002、Q-008、Q-010 已由 vsched2 `884115f`–`bd6acc9` 的 Q-072/Q-075/Q-078/Q-074/Q-073 关闭；Q-004、Q-005、Q-006、Q-011 已关闭。A1–A4、A7 保持 `draft` 等待按组评审。
 - 仍需收敛的有 Q-003（用户 bootstrap）、Q-009（旧测试二进制）、Q-012（handler 内子服务任务构造阻塞），见 [问题台账](../../questions.md)。Q-004（状态锁）与 Q-011（等待队列/Waker）已关闭。
 - Q-013 已决定并由合作者落地：模板为 `dca791d9`、工具链为 `nightly-2026-05-26`、入口为 `scripts/gen-vdso.sh`；vsched2 `4f71a0d6` 的两处 `vdso_helper` 声明和锁文件已同步到 `dca791d9`。仍需在 O0 生成后核对 `.so` 与宿主两个 Cargo 根，不能把清单一致直接当作 T01 通过。Q-014 的内核日志路径已核对，用户映射留给 A5（见 [A1](../../design/os-adaptation/a1-vdso-abi.md#模板配套与待决项)）。O0 可在本组 A/B/C 输入评审后使用批准的 B-API 固定 SHA 开始接口适配，但不得记作 S0 通过；正式同步点仍要求接口 tag。
-- 现有分析文档（`current-state.md`/`required-changes.md`/`test-plan.md`）是初步材料，基线早于 vsched2 C0；与契约冲突处（如 `trap_entry` 参数、idle 入口）以 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 A 设计为准，B 阶段会重新产出。
-- 本计划保持 `draft`，不写实现步骤；O0/O1 的 C0 已形成初稿，待对应 A/B/C 组评审通过后再转为 `active`。
+- 现有分析文档（`current-state.md`/`required-changes.md`/`test-plan.md`）是初步材料，基线早于 vsched2 C0；与契约冲突处（如 `trap_entry` 参数、idle 入口）以 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 A 设计为准，B 文档已按组重新产出。
+- 后续 O2–O4/O5–O6 的 A/B/C 输入尚未评审；其设计、接口核对和切片完成前，不进入对应实现。
 
 ## 相关文档
 

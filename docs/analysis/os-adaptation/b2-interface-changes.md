@@ -1,5 +1,5 @@
 ---
-status: draft
+status: reviewed
 applies_to:
   - vdso
   - vdso_output
@@ -68,4 +68,4 @@ applies_to:
 | `modules/executor/src/api.rs`、`modules/trampoline/src/init_api.rs` | 初始化顺序保持；生成物和 `Irq` vtable 注册 |
 | `vdso/build.rs`、`vdso/Cargo.toml`、`vdso_output` | 生成入口、stamp、路径和 wrapper 版本 |
 
-本表不授权实现；O0/O1 需在 A1/A2/A7 和 C0 评审后按 [B3](b3-change-inventory.md)、[B4](b4-validation.md) 执行。
+本表随 A1/A2/A7 和 O0/O1 的 C0 于 2026-12-21 一并评审通过；O0/O1 按 [C0](../../plans/0001-scheduler-adaptation/c0-slices.md)、[B3](b3-change-inventory.md) 和 [B4](b4-validation.md) 执行。
