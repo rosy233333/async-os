@@ -1,22 +1,56 @@
+## 当前临时构建安排
+
+当前固定提交是 [`scripts/vdso-pins.env`](scripts/vdso-pins.env) 中的
+`VSCHED2_COMMIT`（当前为 `4f71a0d6`）。本机 `../vsched2` 目前是 `99cb356`，
+不是这一提交，因此暂时把合作者该提交的干净检出放在
+`target/vdso-inputs/vsched2`（位于被 Git 忽略的 `target/` 下）。
+
+临时安排期间：
+
+- 所有构建命令都要带上 `VSCHED2_DIR=target/vdso-inputs/vsched2`。
+- **不要执行 `cargo clean`**。它会连同 `target/vdso-inputs/vsched2` 一起删除；
+  如果已经执行，必须先重新取得固定提交的干净检出，再继续构建。
+
+重新取得检出：
+
+```bash
+commit=$(sed -n 's/^VSCHED2_COMMIT=//p' scripts/vdso-pins.env)
+rm -rf target/vdso-inputs/vsched2
+git init target/vdso-inputs/vsched2
+git -C target/vdso-inputs/vsched2 remote add origin https://github.com/lou-xia/vsched2.git
+git -C target/vdso-inputs/vsched2 fetch --depth 1 origin "$commit"
+git -C target/vdso-inputs/vsched2 checkout FETCH_HEAD
+```
+
+出现以下任一变化时，本临时安排取消，并更新本节：
+
+- 合作者的 vsched2 修改合入主线并同步到本地，本地检出能满足本轮的固定版本要求；
+- vsched2 的适配版本被修改（更新 [`scripts/vdso-pins.env`](scripts/vdso-pins.env)
+  中的 `VSCHED2_COMMIT`），需要重新准备对应检出和生成物。
+
+取消时，从构建命令中移除 `VSCHED2_DIR=target/vdso-inputs/vsched2`，改用常规的固定版本
+检出（默认 `../vsched2`，也可用 `VSCHED2_DIR=<path>` 指定，必须与
+`VSCHED2_COMMIT` 一致）；如果适配版本已经变化，还需要重新生成并校验生成物。
+
 ## 运行命令
 
-运行前先准备固定版本的调度器检出（默认 `../vsched2`，必须正好是
-[`scripts/vdso-pins.env`](scripts/vdso-pins.env) 中的 `VSCHED2_COMMIT` 且工作区干净；
-也可用 `VSCHED2_DIR=...` 指定另一个检出），然后运行：
+按上一节准备好固定版本的调度器检出后运行：
 
-`SMP=4 make run`
+`SMP=4 VSCHED2_DIR=target/vdso-inputs/vsched2 make run`
 
-调试：`SMP=4 make debug`
+只构建：`SMP=4 VSCHED2_DIR=target/vdso-inputs/vsched2 make build A=apps/coroutine_test`
+
+调试：`SMP=4 VSCHED2_DIR=target/vdso-inputs/vsched2 make debug`
 
 `CPU_NUM` 可省略，Makefile 会把它赋为 `SMP`；如果需要显式传入两者，仍然使用
-`SMP=4 CPU_NUM=4 make run`，但两者的值必须相等。
+`SMP=4 CPU_NUM=4 VSCHED2_DIR=target/vdso-inputs/vsched2 make run`，但两者的值必须相等。
 
 `make` 会先运行 `scripts/gen-vdso.sh`；输入未变时脚本跳过生成。生成脚本也检查
 模板提交和 `SMP`/`CPU_NUM` 是否成对，并校验生成物与当前 pin 一致。直接调用生成脚本时
 也可以只设 `SMP`，脚本会把 `CPU_NUM` 赋成 `SMP`；显式同时传入时仍要求两者相等。生成器使用相邻的
 `../vdso_crate_template`，该目录也必须位于 pin 提交且工作区干净。手动重建：
 
-`SMP=4 scripts/gen-vdso.sh --force`
+`SMP=4 VSCHED2_DIR=target/vdso-inputs/vsched2 scripts/gen-vdso.sh --force`
 
 日志默认开启；可用 `VDSO_LOG=0` 生成关闭日志的 vDSO，并在相同的环境变量下构建。
 
