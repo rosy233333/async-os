@@ -237,18 +237,14 @@ impl task_api::TaskApi for TaskApiImpl {
 
     fn yield_now() -> YieldFuture {
         debug!("before yield_now");
-        // 关中断需要在设置任务状态前进行
-        let state = NoPreemptIrqSave::acquire();
         #[cfg(feature = "thread-api")]
         {
             thread_yield();
-            NoPreemptIrqSave::release(state);
             YieldFuture::new(Default::default())
         }
         #[cfg(not(feature = "thread-api"))]
         {
-            current_task().set_state(TaskState::Runable);
-            YieldFuture::new(state)
+            YieldFuture::new(Default::default())
         }
     }
 
@@ -261,129 +257,94 @@ impl task_api::TaskApi for TaskApiImpl {
 
     fn exit_current() -> ExitFuture {
         debug!("before exit_current");
-        // 关中断需要在设置任务状态前进行
-        let _state = NoPreemptIrqSave::acquire();
         #[cfg(feature = "thread-api")]
         {
             thread_exit();
-            ExitFuture::new()
+            unreachable!("scheduler exit returned")
         }
         #[cfg(not(feature = "thread-api"))]
         {
-            current_task().set_state(TaskState::Exited);
             ExitFuture::new()
         }
     }
 
     fn sleep(dur: Duration) -> SleepFuture {
         debug!("before sleep");
-        // 关中断需要在设置任务状态前进行
-        let state = NoPreemptIrqSave::acquire();
+        let deadline = current_time() + dur;
         #[cfg(feature = "thread-api")]
         {
-            thread_sleep(dur + current_time());
-            NoPreemptIrqSave::release(state);
-            SleepFuture::new(current_time() + dur, Default::default())
+            thread_sleep(deadline);
+            SleepFuture::new(deadline, Default::default())
         }
         #[cfg(not(feature = "thread-api"))]
         {
-            SleepFuture::new(current_time() + dur, state)
+            SleepFuture::new(deadline, Default::default())
         }
     }
 
     fn sleep_until(deadline: TimeValue) -> SleepFuture {
         debug!("before sleep_until");
-        // 关中断需要在设置任务状态前进行
-        let state = NoPreemptIrqSave::acquire();
         #[cfg(feature = "thread-api")]
         {
             thread_sleep(deadline);
-            NoPreemptIrqSave::release(state);
             SleepFuture::new(deadline, Default::default())
         }
         #[cfg(not(feature = "thread-api"))]
         {
-            SleepFuture::new(deadline, state)
+            SleepFuture::new(deadline, Default::default())
         }
     }
 
     fn join(task: &TaskRef) -> JoinFuture {
         debug!("before join");
-        // 关中断需要在设置任务状态前进行
-        let state = NoPreemptIrqSave::acquire();
         #[cfg(feature = "thread-api")]
         {
             let res = thread_join(task);
-            NoPreemptIrqSave::release(state);
             JoinFuture::new(task.clone(), res, Default::default())
         }
         #[cfg(not(feature = "thread-api"))]
         {
-            JoinFuture::new(task.clone(), None, state)
+            JoinFuture::new(task.clone(), None, Default::default())
         }
     }
 }
 
-// #[cfg(feature = "thread-api")]
 pub fn thread_yield() {
-    // let _guard = kernel_guard::NoPreemptIrqSave::acquire();
-    // TrapFrame::thread_ctx(set_task_tf as usize, CtxType::Thread);
-    current_task().set_state(TaskState::Runable);
-    crate::vsched2::task::resched();
+    libvsched2::yield_now();
 }
 
-/// 注意：该函数不会设置任务状态，也不会关中断。
-///
-/// 应该先关中断、再将任务状态设置为Blocking、再调用该函数。
-///
-/// 这样设计的目的是保证任务在加入等待队列前就已经设置为Blocking。
-// #[cfg(feature = "thread-api")]
+/// 线程停车。调用前必须通过 `current_task_waker()` 准备等待并登记 Waker，
+/// 并在释放外部队列锁后重查等待条件。
 pub fn thread_blocked() {
-    // let _guard = kernel_guard::NoPreemptIrqSave::acquire();
-    // TrapFrame::thread_ctx(set_task_tf as usize, CtxType::Thread);
-    crate::vsched2::task::resched();
+    libvsched2::park_current();
 }
 
-// #[cfg(feature = "thread-api")]
 pub fn thread_sleep(deadline: TimeValue) {
-    let waker = current_task().waker();
+    let waker = current_task().scheduler_waker();
     task_api::set_alarm_wakeup(deadline, waker.clone());
     thread_blocked();
     task_api::cancel_alarm(&waker);
 }
 
-// #[cfg(feature = "thread-api")]
 pub fn thread_exit() {
-    // let _guard = kernel_guard::NoPreemptIrqSave::acquire();
-    // TrapFrame::thread_ctx(set_task_tf as usize, CtxType::Thread);
-    // let state = current_task().state();
-    // warn!("before set_state, state: {:?}", state);
-    current_task().set_state(TaskState::Exited);
-    // let state = current_task().state();
-    // warn!("after set_state, state: {:?}", state);
-    crate::vsched2::task::resched();
+    libvsched2::exit();
+    unreachable!("scheduler exit returned");
 }
 
-// #[cfg(feature = "thread-api")]
 pub fn thread_join(task: &TaskRef) -> Option<i32> {
     loop {
-        let task_ptr = Arc::into_raw(task.clone());
-        // warn!(
-        //     "joined task {:#x} state: {:?}",
-        //     task_ptr as usize,
-        //     task.state()
-        // );
-        let _to_drop = unsafe { Arc::from_raw(task_ptr) };
-        // 在将waker放入任务的waker队列期间，保持任务状态不变。
+        if task.is_exited() {
+            return Some(task.get_exit_code() as i32);
+        }
+        // 每一轮等待都先准备新的 Waker，再在目标状态锁内登记，最后停车。
+        let waker = current_task().scheduler_waker();
         let guard = task.state_lock_manual();
         if **guard == TaskState::Exited {
             drop(ManuallyDrop::into_inner(guard));
             return Some(task.get_exit_code() as i32);
         }
-        // warn!("{} join {}", current_task().id_name(), task.id_name());
-        task.join(current_task().waker());
+        task.join(waker);
         drop(ManuallyDrop::into_inner(guard));
-        // current_task().set_state(TaskState::Blocking);
         thread_blocked();
     }
 }
@@ -437,66 +398,54 @@ pub fn thread_join(task: &TaskRef) -> Option<i32> {
 //     }
 // }
 
-// #[cfg(any(feature = "thread-api", feature = "preempt"))]
-/// 恢复上下文
+/// 恢复同特权级线程上下文。
 ///
-/// 打开中断的时机：
-///
-/// - 线程返回时，在恢复的线程上下文中开中断。
-/// - 中断返回时，在恢复上下文的同时打开了中断。
-pub fn restore_from_stack_ctx(task: &TaskRef) {
-    if let Some(StackCtx {
-        ref kstack,
-        trap_frame,
-        ref ctx_type,
-    }) = task.get_stack_ctx()
-    {
-        // log::info!("restore_from_stack_ctx: {:#x}", trap_frame as usize);
-        // log::info!("{:#x?}", unsafe { &*trap_frame });
-
-        // taskctx::put_prev_stack(kstack);
-
-        // let sip = riscv::register::sip::read();
-        // let type_str = match ctx_type {
-        //     CtxType::Thread => "Thread",
-        //     CtxType::Interrupt => "Interrupt",
-        // };
-        // log::info!(
-        //     "restore_from_stack_ctx: \nctx_type: {},\nsip: timer: {}, software: {}, external: {}",
-        //     type_str,
-        //     sip.stimer(),
-        //     sip.ssoft(),
-        //     sip.sext()
-        // );
-        assert!(kstack.is_none());
-        match ctx_type {
-            CtxType::Thread => {
-                // let base = kstack.as_ref().unwrap().top().as_usize();
-                let tf = unsafe { &*trap_frame };
-                if check_trapframe(tf, false) == false {
-                    panic!("thread return trapframe invalid: trapframe {:#x?}", tf);
-                }
-                tf.thread_return()
-            }
-            // #[cfg(feature = "preempt")]
-            CtxType::Interrupt => {
-                // slow_path_entry 将 TrapFrame 保存在堆上的 Box 中（通过 Box::into_raw 将裸指针
-                // 存入 StackCtx.trap_frame）。这里收回该 Box 的所有权，把帧拷贝到当前内核栈后
-                // 释放堆内存，再从栈上副本恢复到被打断的执行流，避免 Box 泄漏。
-                let tf_box = unsafe { Box::from_raw(trap_frame as *mut TrapFrame) };
-                if check_trapframe(&tf_box, true) == false {
-                    panic!(
-                        "interrupt return trapframe invalid: trapframe {:#x?}",
-                        tf_box
-                    );
-                }
-                let tf_stack = *tf_box; // TrapFrame: Copy，拷贝到当前内核栈上的局部变量
-                drop(tf_box); // 释放 slow_path_entry 分配的 Box<TrapFrame>
-                tf_stack.preempt_return()
-            }
-        }
-        unreachable!("task ctx restore failed");
-    } else {
-        panic!("cannot get stack ctx!");
+/// 不切换地址空间，不设置当前栈；保存的上下文必须来自 `CtxType::Thread`。
+pub fn restore_thread_from_stack_ctx(task: &TaskRef) {
+    let mut ctx = task
+        .get_stack_ctx()
+        .expect("cannot restore thread context without StackCtx");
+    assert_eq!(ctx.ctx_type, CtxType::Thread, "expected Thread context");
+    assert!(ctx.kstack.is_none());
+    let trap_frame = ctx.trap_frame;
+    // 线程的 TrapFrame 属于线程栈；不让 StackCtx 的 Drop 误认成 Interrupt 帧。
+    ctx.trap_frame = core::ptr::null();
+    let tf = unsafe { &*trap_frame };
+    if !check_trapframe(tf, false) {
+        panic!("thread return trapframe invalid: trapframe {tf:#x?}");
     }
+    tf.thread_return();
+    unreachable!("thread context restore failed");
+}
+
+/// 通过 sret 恢复 trap 上下文；特权级由保存现场的 `sstatus.SPP` 决定。
+///
+/// 不切换地址空间，不设置当前栈。内核态 trap 使用 `preempt_return`；
+/// 用户态 trap（K 路径）使用 `user_return`，其完整生命周期由 A3/C8 验证。
+pub fn restore_trap_from_stack_ctx(task: &TaskRef) {
+    let mut ctx = task
+        .get_stack_ctx()
+        .expect("cannot restore trap context without StackCtx");
+    assert_eq!(
+        ctx.ctx_type,
+        CtxType::Interrupt,
+        "expected Interrupt context"
+    );
+    assert!(ctx.kstack.is_none());
+    let trap_frame = ctx.trap_frame;
+    // 帧由本函数接管，阻止 StackCtx::drop 再次释放它。
+    ctx.trap_frame = core::ptr::null();
+    let tf_box = unsafe { Box::from_raw(trap_frame as *mut TrapFrame) };
+    let tf_stack = *tf_box; // TrapFrame: Copy，拷贝到当前内核栈后释放堆内存
+    drop(tf_box);
+    const SSTATUS_SPP: usize = 1 << 8;
+    if tf_stack.sstatus & SSTATUS_SPP == 0 {
+        unsafe { tf_stack.user_return() }
+    } else {
+        if !check_trapframe(&tf_stack, true) {
+            panic!("interrupt return trapframe invalid: trapframe {tf_stack:#x?}");
+        }
+        tf_stack.preempt_return();
+    }
+    unreachable!("trap context restore failed");
 }

@@ -485,14 +485,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a7913f22349ffcfc6ca0ca9a656ec26cfbba538ed49c31a273dff2c5d1ea83d9"
 
 [[package]]
-name = "build_vdso"
-version = "0.1.0"
-dependencies = [
- "regex",
- "xmas-elf",
-]
-
-[[package]]
 name = "byteorder"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -564,17 +556,6 @@ name = "crate_interface"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "15627e437dc14b22c0a7b8cfc7143fbab68aa6d740df2d695152b1dca58cdf17"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.117",
-]
-
-[[package]]
-name = "crate_interface"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "51e5c7109dea31fc91ab584e99752baa997f76d46e49bab0a17b5e9679248df7"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -997,16 +978,6 @@ version = "0.1.1"
 dependencies = [
  "cfg-if",
  "crate_interface 0.1.4",
-]
-
-[[package]]
-name = "kernel_guard"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bfacac34d77b445f5ad7522174fb0846fb82015c64b574fbe4be07b1b4eb6302"
-dependencies = [
- "cfg-if",
- "crate_interface 0.3.0",
 ]
 
 [[package]]
@@ -1761,6 +1732,7 @@ dependencies = [
  "crate_interface 0.1.4",
  "kernel_guard 0.1.1",
  "lazy_init",
+ "libvsched2",
  "linked_list",
  "log",
  "spinlock 0.1.0 (git+https://github.com/Starry-OS/spinlock.git)",
@@ -1973,7 +1945,6 @@ dependencies = [
  "axalloc",
  "axconfig",
  "axhal",
- "build_vdso",
  "crate_interface 0.2.0",
  "elf_parser",
  "include_bytes_aligned",
@@ -1988,7 +1959,7 @@ dependencies = [
 [[package]]
 name = "vdso_helper"
 version = "0.1.0"
-source = "git+https://github.com/rosy233333/vdso_crate_template.git?rev=5ed6e9c074e6cf803ca68d642ec075f2cb2ec3d3#5ed6e9c074e6cf803ca68d642ec075f2cb2ec3d3"
+source = "git+https://github.com/rosy233333/vdso_crate_template.git?rev=dca791d9f56ff5af3186a98d84e1ac0960b6f9d1#dca791d9f56ff5af3186a98d84e1ac0960b6f9d1"
 dependencies = [
  "lazyinit",
  "log",
@@ -2052,7 +2023,6 @@ name = "vsched2"
 version = "0.1.0"
 dependencies = [
  "heapless 0.9.3",
- "kernel_guard 0.2.0",
  "lazyinit",
  "spin 0.10.0",
  "vdso_helper",

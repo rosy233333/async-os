@@ -323,12 +323,15 @@ impl CurrentTask {
     }
 
     pub fn waker(&self) -> Waker {
-        // let task_ptr = current_task_ptr::<()>();
-        // if task_ptr.is_null() {
-        //     panic!("CurrentTask::waker: current task is null!");
-        // }
-        // crate::waker::waker_from_task(task_ptr as _)
         crate::waker::waker_from_task(&**self.0)
+    }
+
+    /// 取得调度器为当前任务生成的非拥有型 Waker。
+    ///
+    /// 每次等待周期调用一次，随后登记到外部等待队列并重查条件；线程在
+    /// 条件仍不满足时调用 `park_current()`。
+    pub fn scheduler_waker(&self) -> Waker {
+        libvsched2::current_task_waker()
     }
 }
 

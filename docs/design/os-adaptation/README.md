@@ -2,6 +2,8 @@
 
 > 本目录是 [0001 调度器适配计划](../../plans/0001-scheduler-adaptation/README.md) 阶段 A 的设计产出。目标接口/ABI 以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 为唯一来源；本文档只写 OS 侧如何实现和接入，不重复 vsched2 的设计论证。
 
+> **实施进展（2026-12-21）**：内核任务组的 O0/O1 已按 A1/A2/A7 实施，生成链、C6 vtable、Task/状态/action/IRQ 和 Waker 路径完成 B-API 编译；运行、`thread_stack` 与 handler 路径分别等 C8、A3/C7。详见 [B4](../../analysis/os-adaptation/b4-validation.md)。A1/A2/A7 仍为 `decided`，未把编译结果提升为完整运行通过。
+
 ## 索引
 
 | 文档 | 回答什么 | 状态 | 依赖 | 相关计划步骤 |

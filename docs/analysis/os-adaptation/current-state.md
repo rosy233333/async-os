@@ -12,6 +12,8 @@ applies_to:
 
 > 基线：`/home/rosy/桌面/async-os`，commit `b3bd9c2`（代码自 `40ba018` 起未变，之后只有文档提交），worktree 干净，无 tag。本文只描述 OS 现状；vsched2 需要补的接口和验证见 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md)，OS 侧改动见 [required-changes.md](required-changes.md)。
 
+> **后续进展（2026-12-21）**：O0/O1 已实施；`vdso/build.rs` 现在只校验，生成入口为 `scripts/gen-vdso.sh`，内核 `Task` 已适配 C6 接口。本文保留 `b3bd9c2` 基线，不反映这些变化；最新路径映射、接口和验证见 [B1](b1-path-mapping.md)–[B4](b4-validation.md)。
+
 ## 仓库与构建
 
 - 工作区：`async-os` 是独立 Git 仓库，`vdso_output/libvsched2` 通过 `vdso/build.rs` 从 `../../vsched2` 生成；`vdso_output/libvsched2/src/api.rs` 保存的是生成的 vtable/符号偏移。

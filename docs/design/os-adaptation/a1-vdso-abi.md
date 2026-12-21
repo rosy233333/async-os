@@ -13,7 +13,7 @@ applies_to:
 
 > 目标设计，不是现状。`Task`/`Context`/`TrapInfo`/`Irq` 的签名以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 为准；本文只决定 OS 侧如何生成、初始化、校验和映射。设计基线为 vsched2 `merge-18`/`5e50625`；接口补充至 `bd6acc9`（task-model/栈状态）。Q-006 已关闭：采用独立生成脚本，在 `cargo build` 之前生成，`vdso/build.rs` 只校验。
 >
-> **12/21 核对**：合作者 `4f71a0d6` 已包含 C1–C6 的实现候选（C6 为局部实现与验证）；模板 PR #16 已合入 `dca791d9`，本地模板工作区已更新到该提交，vsched2 的两处 helper 声明和锁文件也已同步到该提交。`vdso/build.rs` 仍生成，`scripts/gen-vdso.sh` 尚未实现，`vdso_output` 尚未按新接口重新生成。helper 配套在清单层面已对齐，实际生成核对仍待 O0；见 Q-013、Q-014。
+> **12/21 实施记录（O0）**：独立生成入口已经落地：`scripts/gen-vdso.sh` 调用 `scripts/vdso-gen`（固定 `dca791d9` 的 `build_vdso`），验证后写入 `VDSO_STAMP`；`vdso/build.rs` 只校验，不再生成。以 `4f71a0d6`、模板 `dca791d9`、工具链 `nightly-2026-05-26` 生成并核对：`.so` 导出 53 个符号、8 个 vtable、43 个函数，两个 Cargo 根的 helper 分别解析为固定 git rev 与模板本地 path。`CPU_NUM=1` 时实测 `VvarData` 为 115752 B（29 页），`CPU_NUM=4` 时为 121968 B（30 页）；脚本拒绝未固定的 vsched2 检出。干净生成的 wrapper 传递依赖由 `scripts/vdso-wrapper.lock` 固定（当前 `x86_64=0.15.4`），删除 `vdso_output` 后重新生成通过。详细命令与边界见 [B4](../../analysis/os-adaptation/b4-validation.md)。
 
 ## 问题/目标/非目标
 
@@ -35,7 +35,7 @@ applies_to:
 - 不决定用户运行时的组织方式（A5）和接收队列协议（A6）；
 - 不评估 x86_64。
 
-## 现状（代码锚点）
+## 设计前现状（代码锚点，O0 前）
 
 | 位置 | 事实 |
 |---|---|
@@ -54,7 +54,7 @@ applies_to:
 | `modules/executor/src/loader.rs:105-107` | 用户进程的 auxv 写入 `AT_SYSINFO_EHDR = vdso_base`，可作为用户侧取得 vDSO 基址的来源 |
 | `modules/executor/src/executor.rs:453` | 内核在进程创建时调用 `process_init`，传入地址空间 |
 
-结论：生成物与目标接口已经不一致：合作者 `4f71a0d6` 已有 `set_action`/`state_lock_*`/`poll(cx)`/`context_type`，以及 C6 的 K 登记/查询接口，本地 `vdso_output` 仍是旧 wrapper。O0 现在可以按批准的 B-API 固定 SHA 生成，但还不是 S0；`Context`/`TrapInfo`/handler/idle 的入口仍会被 C7–C9 改变，因此 O0 会在这些接口上重复执行，不能一次生成后长期沿用。
+O0 前的结论：生成物与目标接口已经不一致：合作者 `4f71a0d6` 已有 `set_action`/`state_lock_*`/`poll(cx)`/`context_type`，以及 C6 的 K 登记/查询接口，当时的 `vdso_output` 仍是旧 wrapper。O0 已按批准的 B-API 固定 SHA 重新生成，但还不是 S0；`Context`/`TrapInfo`/handler/idle 的入口仍会被 C7–C9 改变，因此 O0 会在这些接口上重复执行，不能一次生成后长期沿用。
 
 ## 模型
 
@@ -82,7 +82,7 @@ applies_to:
 ## 规则与不变量
 
 - **I-01 生成物是产物**：`vdso_output` 只能由生成器产生；任何手改 `.so`、`api.rs`、符号表、偏移的行为都不允许。
-- **I-02 生成可追溯**：记录 OS、vsched2、模板的 SHA，实际解析的 helper 来源和版本、工具链、target、`CPU_NUM/SMP`、日志开关及实测 VVAR 大小。生成输入变化须重生成，产物不配套则停止；不得只检查调度器 SHA。
+- **I-02 生成可追溯**：记录 OS、vsched2、模板的 SHA，实际解析的 helper 来源和版本、工具链、target、`CPU_NUM/SMP`、日志开关、wrapper 依赖锁及实测 VVAR 大小。生成输入变化须重生成，产物不配套则停止；不得只检查调度器 SHA。
 - **I-03 内核 vtable 先于使用**：`kernel_init_main`/`kernel_init_secondary` 前，内核侧所有 vtable 非空；次级核不重复注册内核 vtable，只初始化 per-CPU 状态。
 - **I-04 用户 vtable 先于用户 Scheduler**：第一次进入用户 `uschedule`/`push_task` 前，用户侧 `Task`/`Stack`/`Context`/`TrapInfo`/`SMP`/`Irq` 已初始化；用户实现只调用用户代码。
 - **I-05 入口只经 vtable**：OS 通过 `VDSO_VTABLE.raw_*` 进入调度模块，不直接链接 `.so` 符号；`raw_trap_entry` 的参数 1 为 trap 类型（0/1/2），参数 2 为 trap 后特权级（1 用户/0 内核）。
@@ -108,7 +108,7 @@ applies_to:
 - 由合作者在 vsched2 的 `Cargo.toml` 两处 `vdso_helper` 将 rev 固定到模板提交 `dca791d9`，async-os 只校验实际解析结果。这样 `.so` 与宿主 API 使用同一套 helper，vsched2 的改动仅为依赖版本。
 - 备选（不采用）：不改 vsched2，在 async-os 根 `Cargo.toml` 增加针对该 Git URL 的 `vdso_helper` source patch。该补丁依赖本地模板目录，只适合当前 OS 构建布局。
 
-**待办**：合作者已在 `4f71a0d6` 中把两处 helper 声明和锁文件同步到 `dca791d9`。O0 生成后，分别核对 `.so` 的 `vdso_output/vdso_wrapper` 和宿主 `vdso_output/libvsched2` 两个 Cargo 根实际解析的 helper；在此之前，不能把清单一致当作 O0 验证完成。
+**完成记录**：合作者已在 `4f71a0d6` 中把两处 helper 声明和锁文件同步到 `dca791d9`。O0 生成后用 `cargo metadata` 分别核对了 `.so` 的 `vdso_output/vdso_wrapper` 和宿主 `vdso_output/libvsched2` 两个 Cargo 根：前者解析到模板本地 path，后者解析到固定 git rev；清单一致没有被当作单独证据。
 
 **Q-014 内核范围已明确**：`axlog::init()` 在主核启动早期完成；`runtime::rust_main` 随后调用 `executor::init()`，其中 `vdso::init()` → `load_and_init(0)` → 生成的 `init_vdso_vtable` 自动安装日志回调。次核只走 `executor::init_secondary`/`init_vsched2_secondary`，不重复初始化 vtable 或日志。内核副本的 callback 与 vDSO 在同一内核地址空间，回调参数只在调用期间有效；1024 B 栈缓冲、等级快照和截断限制已接受。每份私有数据必须只初始化一次，用户映射禁止使用内核 callback，相关映射与初始化路径留给 A5。因此 Q-014 的内核/O0 路径已定，用户侧仍待 A5；A7 只验收内核开关、首次输出和次核行为，不把用户映射记为已通过。
 
@@ -162,6 +162,7 @@ applies_to:
 5. 按 I-02 写入 `vdso_output/VDSO_STAMP`；
 6. 对比 `vdso_version.map` 与目标入口/`init_vtable_*` 集合，缺项直接失败；
 7. 不把生成物加入 git；干净检出的 README/Makefile 必须先跑该脚本。
+8. 在生成 wrapper 前注入 `scripts/vdso-wrapper.lock`，生成后与该 seed 比较；Cargo 若无锁重新解析到与固定工具链不兼容的传递依赖（例如 `x86_64 0.15.5`），生成必须失败，更新锁必须显式评审。
 
 ### 为什么 build.rs 里生成需要两次构建
 
@@ -203,15 +204,16 @@ gen-vdso.sh (pin + CPU_NUM/SMP)
 
 ## 未决/风险
 
-1. **vsched2 代码与接口基线**：合作者 `4f71a0d6` 已包含 C1–C6 的实现候选，但尚无接口 tag；本地 `vdso_output` 仍是旧产物。O0 可按批准的 B-API 固定 SHA 开始，正式 S0 仍需 tag；C7–C9 改变 `Context`/`TrapInfo`/handler/idle 入口时再生成一次。
-2. **生成器写绝对路径**：`libvsched2/Cargo.toml` 当前是 `/home/rosy/桌面/vsched2`；脚本要修正，或推动生成器输出相对路径。
-3. **`vdso_output` 被忽略**：干净检出无法解析 path 依赖；生成脚本必须成为构建前置，不能假设目录存在。若构建入口绕过脚本，build.rs 的校验必须失败而不是使用旧产物。
+1. **vsched2 代码与接口基线**：O0 以 C6 `4f71a0d6` 生成并通过当前接口核对，但没有接口 tag，不能记作 S0；C7–C9 改变 `Context`/`TrapInfo`/handler/idle 入口时需再生成。
+2. **生成器写绝对路径**：O0 已由脚本把两个生成项目的 `path` 改写为相对路径，并由 `verify-vdso.py` 检查，不再留下绝对依赖。
+3. **`vdso_output` 被忽略**：O0 已把生成脚本设为 Makefile 前置；产物缺失或 stamp 不匹配时 `vdso/build.rs` 报错，不会静默使用旧产物。
 4. **工具链固定**：OS 的 `rust-toolchain.toml`、生成的 `.so` 和生成工具统一使用 `nightly-2026-05-26`；合作者独立测试记录的 `nightly-2025-12-12` 不是 OS 产物的工具链基线。工具链升级要单独验证。
 5. **用户运行时位置**：`vdso/src/vsched2.rs` 是内核 crate 里的空文件，不能作为用户初始化实现；A5 要决定用户运行时 crate 和首次进入用户态的引导方式。
-6. **VVAR 容量**：接收队列按 pid 索引，`PROCESS_NUM=256`、容量 16 时约 70–100 KiB；A6 要用实际 `VvarData` 验证映射上限。
-7. **build.rs 仍生成**：如果保留 `vdso/build.rs` 的生成逻辑，脚本和 build.rs 会竞争，仍可能出现一轮旧一轮新；O0 必须把 build.rs 改为只校验。
-8. **helper 双版本**：`4f71a0d6` 已把两处声明和锁文件同步到 `dca791d9`；async-os 当前生成的宿主产物仍可能来自旧的 `5ed6e9c`。O0 重新生成并以 `cargo metadata` 核对两个 Cargo 根前，不能宣称 helper 配套验证完成。
+6. **VVAR 容量**：O0 已实测当前 pin 的 `VvarData` 大小（`CPU_NUM=1` 29 页，`CPU_NUM=4` 30 页）；接收队列落成后的容量与映射上限仍由 A6 验证。
+7. **build.rs 仍生成**：O0 已关闭：`vdso/build.rs` 现在只校验 stamp、输入和产物。
+8. **helper 双版本**：O0 已用 `cargo metadata` 核对两个 Cargo 根：宿主侧来自固定 git rev，wrapper 侧来自固定模板的本地 path。
 9. **日志初始化范围**：内核路径已按启动顺序设计；用户映射的 vtable/回调初始化属于 A5，本轮不验收，也不能把内核 callback 复制到用户地址空间。
+10. **生成期传递依赖**：wrapper 是独立 Cargo 项目，干净生成会重新解析依赖；当前以 `scripts/vdso-wrapper.lock` 固定（`x86_64=0.15.4`），脚本注入并在生成后比较，`vdso/build.rs` 校验 seed 的 FNV 值。没有锁的新解析可能选到与 `nightly-2026-05-26` 不兼容的 `x86_64`；依赖更新时必须显式更新 seed 并重新验证，不能移除该检查。
 
 ## 相关文档
 

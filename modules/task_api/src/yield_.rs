@@ -3,29 +3,19 @@ use core::{
     pin::Pin,
     task::{Context, Poll},
 };
-
 use kernel_guard::{BaseGuard, NoPreemptIrqSave};
 
-#[derive(Debug)]
 pub struct YieldFuture {
-    _has_polled: bool,
-    _irq_state: <NoPreemptIrqSave as BaseGuard>::State,
+    #[cfg(not(feature = "thread-api"))]
+    inner: libvsched2::YieldFuture,
 }
 
 impl YieldFuture {
-    /// 关中断需要在设置任务状态前进行，因此在new函数外部完成。
-    ///
-    /// 协程：关中断操作获取到的状态传入new函数中。
-    /// 线程：new函数直接传入default就绪。
+    /// 保留原有构造签名；调度器接口自身处理 IRQ 保存，不再使用该值。
     pub fn new(_irq_state: <NoPreemptIrqSave as BaseGuard>::State) -> Self {
-        // // 这里获取中断状态，并且关中断
-        // #[cfg(feature = "thread-api")]
-        // let _irq_state = Default::default();
-        // #[cfg(not(feature = "thread-api"))]
-        // let _irq_state = NoPreemptIrqSave::acquire();
         Self {
-            _has_polled: false,
-            _irq_state,
+            #[cfg(not(feature = "thread-api"))]
+            inner: libvsched2::YieldFuture::new(),
         }
     }
 }
@@ -38,14 +28,13 @@ impl Future for YieldFuture {
         #[cfg(not(feature = "thread-api"))]
         {
             let this = self.get_mut();
-            if this._has_polled {
-                // 恢复原来的中断状态
-                NoPreemptIrqSave::release(this._irq_state);
-                Poll::Ready(())
-            } else {
-                this._has_polled = true;
-                Poll::Pending
-            }
+            unsafe { libvsched2::yield_poll(&mut this.inner as *mut _, _cx) }
         }
+    }
+}
+
+impl core::fmt::Debug for YieldFuture {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("YieldFuture")
     }
 }

@@ -90,8 +90,7 @@ impl<T: ?Sized> Mutex<T> {
         cfg_if::cfg_if! {
             if #[cfg(feature = "thread-api")] {
                 let curr = current_task();
-                let waker = curr.waker();
-                let current_task = waker.data() as usize;
+                let current_task = (&*curr) as *const _ as usize;
                 loop {
                     match self.owner_task.compare_exchange_weak(
                         0,
@@ -127,8 +126,8 @@ impl<T: ?Sized> Mutex<T> {
     /// Try to lock this [`Mutex`], returning a lock guard if successful.
     #[inline(always)]
     pub fn try_lock(&self) -> Option<MutexGuard<T>> {
-        let waker = current_task().waker();
-        let current_task = waker.data() as usize;
+        let curr = current_task();
+        let current_task = (&*curr) as *const _ as usize;
         // The reason for using a strong compare_exchange is explained here:
         // https://github.com/Amanieu/parking_lot/pull/207#issuecomment-575869107
         if self
@@ -154,8 +153,7 @@ impl<T: ?Sized> Mutex<T> {
     /// the lock to FFI that doesn’t know how to deal with RAII.
     pub unsafe fn force_unlock(&self) {
         let curr = current_task();
-        let waker = curr.waker();
-        let current_task = waker.data() as usize;
+        let current_task = (&*curr) as *const _ as usize;
         let owner_task = self.owner_task.swap(0, Ordering::Release);
         assert_eq!(
             owner_task,
@@ -259,7 +257,7 @@ impl<'a, T: ?Sized + 'a> Future for MutexGuard<'a, T> {
             })
         } else {
             let curr = current_task();
-            let current_task = curr.waker().data() as usize;
+            let current_task = (&*curr) as *const _ as usize;
             // info!("current task: {:#x}", current_task);
             loop {
                 match lock.owner_task.compare_exchange_weak(

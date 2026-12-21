@@ -1,0 +1,9 @@
+[package]
+name = "vdso-gen"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+build_vdso = { path = "../../../vdso_crate_template/build_vdso" }

@@ -6,11 +6,11 @@ status: decided
 
 ## 目标与范围
 
-回答“这个版本能生成、能编译，还是已经实际运行”。先评审 [A1](a1-vdso-abi.md) 的生成链，再随 A2–A4 增加真实场景；不以 mock、历史二进制或提交时间代替系统结果。完整用户运行时、IPC 和性能测试不在首版内核验收范围。本页是测试设计，尚无本轮通过记录。
+回答“这个版本能生成、能编译，还是已经实际运行”。先评审 [A1](a1-vdso-abi.md) 的生成链，再随 A2–A4 增加真实场景；不以 mock、历史二进制或提交时间代替系统结果。完整用户运行时、IPC 和性能测试不在首版内核验收范围。本页是测试设计；O0/O1 的生成与编译记录见 [B4](../../analysis/os-adaptation/b4-validation.md)，运行测试尚未执行。
 
 **本周验收边界（2026-12-20）**：只验收内核来源 trap 和当前入口可独立验证的路径；用户来源 trap 与最小用户入口由用户另行负责，不列入本周计划。下文保留用户来源 trap 的后续测试设计，但不得把未运行的用户来源 trap 记为本轮通过。
 
-**开工前构建核对（12/21）**：当前 `vdso/build.rs` 仍执行生成，`scripts/gen-vdso.sh` 尚未实现，Makefile 的 `build` 目标未调用生成脚本；`CPU_NUM` 依赖命令行环境传入，`SMP` 由 Makefile 导出。模板 PR #16 已合入 `dca791d9`，本地模板和 vsched2 `4f71a0d6` 的 helper 声明/锁文件都已到该提交；`vdso_output` 仍是旧生成物。生成链未接通前，O0 只能记录编译/生成准备，不能记作 T01 通过。
+**O0/O1 执行记录（12/21）**：`scripts/gen-vdso.sh` 已实现并由 Makefile 在 cargo 前调用，`vdso/build.rs` 只校验 stamp/产物；`CPU_NUM` 与 `SMP` 由 Makefile 成对传入。模板 PR #16 合入 `dca791d9`，调度器固定 `4f71a0d6`。O0 已通过符号/vtable/helper/VVAR 核对，干净生成和 `CPU_NUM=1`、`CPU_NUM=4` 的 wrapper/OS 入口编译通过；wrapper 的传递依赖锁固定为 `scripts/vdso-wrapper.lock`，`thread_test` 的线程接口路径也完成编译。T01 的生成/核对部分与 T02 的 `unsafe` 签名静态检查已执行；T02 的调用样例、T03 的运行部分、T04 及后续场景因 C8/B-RUN 未提供而未跑。
 
 ## 模型与规则
 
@@ -20,7 +20,7 @@ status: decided
 
 ## 路径与验证矩阵
 
-先按 A1 的目标生成入口准备产物，再从 OS 根目录运行 `SMP=1 CPU_NUM=1 make run A=apps/coroutine_test`；换 `A=apps/thread_test`，随后两参数同时改为 4。该入口沿用[原测试分析](../../analysis/os-adaptation/test-plan.md)，不假设新生成脚本或测试 runner 已存在。
+生成入口已由 O0 提供。按 A1 准备固定版本的检出并生成产物后，从 OS 根目录运行 `SMP=1 CPU_NUM=1 make run A=apps/coroutine_test`；换 `A=apps/thread_test`，随后两参数同时改为 4。当前只完成了生成和编译；该 B-RUN 入口沿用[原测试分析](../../analysis/os-adaptation/test-plan.md)，等 C8 后再执行。
 
 | 编号 / 前置 | 操作 | 判据 |
 |---|---|---|

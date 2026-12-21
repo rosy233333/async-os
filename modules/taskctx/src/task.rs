@@ -3,7 +3,7 @@ use crate::TaskStack;
 use crate::{stat::TimeStat, Scheduler, TrapFrame};
 use alloc::{boxed::Box, collections::vec_deque::VecDeque, string::String, sync::Arc};
 use axhal::arch::{disable_irqs, enable_irqs};
-use kernel_guard::{BaseGuard, IrqSave};
+use kernel_guard::{BaseGuard, IrqSave, NoPreemptIrqSave};
 use log::warn;
 // #[cfg(feature = "preempt")]
 use core::sync::atomic::AtomicUsize;
@@ -12,11 +12,79 @@ use core::{
     fmt,
     future::Future,
     mem::ManuallyDrop,
+    ops::{Deref, DerefMut},
     pin::Pin,
     sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering},
     task::Waker,
 };
-use spinlock::{SpinNoIrq, SpinNoIrqGuard};
+use spinlock::SpinNoIrq;
+
+/// 任务状态锁的不可重入实现。
+///
+/// 状态和 action 只在调度器给定的短临界区内访问。锁通过关中断和独立
+/// 的原子标志实现，因此调度器可以在持锁时关闭中断，而不会把 OS 的
+/// `SpinNoIrq` 类型暴露给共享代码。
+#[derive(Debug)]
+pub(crate) struct TaskStateLock {
+    locked: AtomicBool,
+    irq_state: AtomicUsize,
+}
+
+impl TaskStateLock {
+    const fn new() -> Self {
+        Self {
+            locked: AtomicBool::new(false),
+            irq_state: AtomicUsize::new(0),
+        }
+    }
+
+    fn acquire(&self) {
+        let irq_state = NoPreemptIrqSave::acquire();
+        assert!(
+            self.locked
+                .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+                .is_ok(),
+            "nested Task state lock acquisition"
+        );
+        self.irq_state.store(irq_state, Ordering::Relaxed);
+    }
+
+    fn release(&self) {
+        assert!(
+            self.locked
+                .compare_exchange(true, false, Ordering::Release, Ordering::Relaxed)
+                .is_ok(),
+            "Task state lock released without ownership"
+        );
+        let irq_state = self.irq_state.swap(0, Ordering::Relaxed);
+        NoPreemptIrqSave::release(irq_state);
+    }
+}
+
+/// OS 内部使用的状态锁 guard。
+pub struct TaskStateGuard<'a> {
+    task: &'a TaskInner,
+}
+
+impl Deref for TaskStateGuard<'_> {
+    type Target = TaskState;
+
+    fn deref(&self) -> &Self::Target {
+        unsafe { &*self.task.state.get() }
+    }
+}
+
+impl DerefMut for TaskStateGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        unsafe { &mut *self.task.state.get() }
+    }
+}
+
+impl Drop for TaskStateGuard<'_> {
+    fn drop(&mut self) {
+        self.task.state_lock.release();
+    }
+}
 
 /// A unique identifier for a thread.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -124,7 +192,11 @@ pub struct TaskInner {
     /// If the task is the initial task, the kernel will terminate
     /// when the task exits.
     pub(crate) is_init: bool,
-    pub(crate) state: SpinNoIrq<TaskState>,
+    pub(crate) state: UnsafeCell<TaskState>,
+    pub(crate) action: UnsafeCell<libvsched2::SchedAction>,
+    pub(crate) wake_data: AtomicU64,
+    pub(crate) irq_state: AtomicUsize,
+    pub(crate) state_lock: TaskStateLock,
     time: UnsafeCell<TimeStat>,
     exit_code: AtomicIsize,
     set_child_tid: AtomicU64,
@@ -219,6 +291,7 @@ impl TaskInner {
     ) -> Self {
         let is_init = &name == "main";
         let is_handler = &name == "trap_handler";
+        let priority = if is_handler { 0 } else { 1 };
         let t = Self {
             id: TaskId::new(),
             name: UnsafeCell::new(name),
@@ -232,7 +305,11 @@ impl TaskInner {
             utrap_frame: UnsafeCell::new(None),
             wait_wakers: UnsafeCell::new(VecDeque::new()),
             scheduler: SpinNoIrq::new(scheduler),
-            state: SpinNoIrq::new(TaskState::Runable),
+            state: UnsafeCell::new(TaskState::Runable),
+            action: UnsafeCell::new(libvsched2::SchedAction::JustBlock),
+            wake_data: AtomicU64::new(0),
+            irq_state: AtomicUsize::new(0),
+            state_lock: TaskStateLock::new(),
             time: UnsafeCell::new(TimeStat::new()),
             set_child_tid: AtomicU64::new(0),
             clear_child_tid: AtomicU64::new(0),
@@ -247,7 +324,7 @@ impl TaskInner {
             stack_ctx: UnsafeCell::new(None),
             sched_status: UnsafeCell::new(SchedStatus {
                 policy: SchedPolicy::SCHED_FIFO,
-                priority: 1,
+                priority,
             }),
             cpu_set: AtomicU64::new(0),
         };
@@ -273,7 +350,11 @@ impl TaskInner {
             utrap_frame: UnsafeCell::new(Some(utrap_frame)),
             wait_wakers: UnsafeCell::new(VecDeque::new()),
             scheduler: SpinNoIrq::new(scheduler),
-            state: SpinNoIrq::new(TaskState::Runable),
+            state: UnsafeCell::new(TaskState::Runable),
+            action: UnsafeCell::new(libvsched2::SchedAction::JustBlock),
+            wake_data: AtomicU64::new(0),
+            irq_state: AtomicUsize::new(0),
+            state_lock: TaskStateLock::new(),
             time: UnsafeCell::new(TimeStat::new()),
             set_child_tid: AtomicU64::new(0),
             clear_child_tid: AtomicU64::new(0),
@@ -374,43 +455,113 @@ impl TaskInner {
     #[inline]
     /// set the state of the task
     pub fn state(&self) -> TaskState {
-        *self.state.lock()
+        let guard = ManuallyDrop::into_inner(self.state_lock_manual());
+        let state = *guard;
+        drop(guard);
+        state
+    }
+
+    /// Read the state while the caller holds `state_lock_acquire`.
+    #[inline]
+    pub fn state_unlocked(&self) -> TaskState {
+        unsafe { *self.state.get() }
+    }
+
+    /// Set the state while the caller holds `state_lock_acquire`.
+    #[inline]
+    pub fn set_state_unlocked(&self, state: TaskState) {
+        unsafe { *self.state.get() = state }
     }
 
     #[inline]
     /// lock the task state and ctx_ptr access
-    pub fn state_lock_manual(&self) -> ManuallyDrop<SpinNoIrqGuard<TaskState>> {
-        ManuallyDrop::new(self.state.lock())
+    pub fn state_lock_manual(&self) -> ManuallyDrop<TaskStateGuard<'_>> {
+        self.state_lock.acquire();
+        ManuallyDrop::new(TaskStateGuard { task: self })
+    }
+
+    /// Acquire the scheduler-visible task state lock.
+    #[inline]
+    pub fn state_lock_acquire(&self) {
+        self.state_lock.acquire();
+    }
+
+    /// Release the scheduler-visible task state lock.
+    #[inline]
+    pub fn state_lock_release(&self) {
+        self.state_lock.release();
     }
 
     #[inline]
     /// set the state of the task
     pub fn set_state(&self, state: TaskState) {
-        *self.state.lock() = state
+        let mut guard = ManuallyDrop::into_inner(self.state_lock_manual());
+        *guard = state;
+        drop(guard);
     }
 
     /// Whether the task is Exited
     #[inline]
     pub fn is_exited(&self) -> bool {
-        matches!(*self.state.lock(), TaskState::Exited)
+        matches!(self.state(), TaskState::Exited)
     }
 
     /// Whether the task is runnalbe
     #[inline]
     pub fn is_runable(&self) -> bool {
-        matches!(*self.state.lock(), TaskState::Runable)
+        matches!(self.state(), TaskState::Runable)
     }
 
     /// Whether the task is blocking
     #[inline]
     pub fn is_blocking(&self) -> bool {
-        matches!(*self.state.lock(), TaskState::Blocking)
+        matches!(self.state(), TaskState::Blocking)
     }
 
     /// Whether the task is blocked
     #[inline]
     pub fn is_blocked(&self) -> bool {
-        matches!(*self.state.lock(), TaskState::Blocked)
+        matches!(self.state(), TaskState::Blocked)
+    }
+
+    /// Replace the scheduler action without taking the state lock.
+    #[inline]
+    pub fn set_sched_action(&self, action: libvsched2::SchedAction) -> libvsched2::SchedAction {
+        unsafe {
+            let old = *self.action.get();
+            *self.action.get() = action;
+            old
+        }
+    }
+
+    /// Set the opaque wake data written by the receiver of a cross-domain wake.
+    #[inline]
+    pub fn set_wake_data(&self, data: u64) {
+        self.wake_data.store(data, Ordering::Release);
+    }
+
+    /// Read wake data with acquire ordering for the target domain.
+    #[inline]
+    pub fn wake_data(&self) -> u64 {
+        self.wake_data.load(Ordering::Acquire)
+    }
+
+    /// Save an opaque IRQ state as part of the task context.
+    #[inline]
+    pub fn set_irq_state(&self, state: usize) {
+        self.irq_state.store(state, Ordering::Release);
+    }
+
+    /// Read the opaque IRQ state saved for this task.
+    #[inline]
+    pub fn irq_state(&self) -> usize {
+        self.irq_state.load(Ordering::Acquire)
+    }
+
+    /// Return the currently saved context type, if the task has a saved context.
+    #[inline]
+    pub fn saved_context_type(&self) -> Option<CtxType> {
+        unsafe { (*self.stack_ctx.get()).as_ref().map(|ctx| ctx.ctx_type) }
     }
 
     pub fn get_scheduler(&self) -> Arc<SpinNoIrq<Scheduler>> {
@@ -487,10 +638,7 @@ impl TaskInner {
     ///
     /// 不进行resched，因此调用后需要单独resched。
     pub fn join(&self, waker: Waker) {
-        let task = waker.data() as *const crate::Task;
-        assert!(!task.is_null());
-        assert!(unsafe { &*task }.id().as_u64() != 0); // 测试任务指针有效
-        unsafe { &*task }.set_state(TaskState::Blocking);
+        assert!(!waker.data().is_null());
         let wait_wakers = unsafe { &mut *self.wait_wakers.get() };
         wait_wakers.push_back(waker);
     }
@@ -647,9 +795,8 @@ impl Drop for TaskInner {
 }
 
 // #[cfg(any(feature = "thread-api", feature = "preempt"))]
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]
-#[derive(PartialEq)]
 pub enum CtxType {
     /// 其中的 usize 是中断状态，在使用线程接口让权时，将当前的中断状态保存至此，并且关闭中断
     /// 在线程恢复执行后，需要恢复原来的中断状态

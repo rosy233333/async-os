@@ -12,9 +12,9 @@ use axhal::{
     mem::{phys_to_virt, VirtAddr},
 };
 use executor::{current_task, current_task_may_uninit, KERNEL_EXECUTOR};
-use kernel_guard::{BaseGuard, NoPreemptIrqSave};
+use kernel_guard::{BaseGuard, IrqSave, NoPreemptIrqSave};
 use sync::Mutex;
-use taskctx::{TaskInner, TaskStack, TaskState, TrapFrame};
+use taskctx::{TaskStack, TaskState, TrapFrame};
 use vdso::VVAR;
 
 // mod stack;
@@ -23,19 +23,50 @@ pub mod task;
 #[repr(transparent)]
 struct Task(taskctx::Task);
 
+fn to_scheduler_state(state: TaskState) -> libvsched2::TaskState {
+    match state {
+        TaskState::Running => libvsched2::TaskState::Running,
+        TaskState::Runable => libvsched2::TaskState::Ready,
+        TaskState::Blocked => libvsched2::TaskState::Blocked,
+        TaskState::Exited => libvsched2::TaskState::Exited,
+        TaskState::Blocking | TaskState::Waked => {
+            panic!("OS internal transition state leaked to the scheduler: {state:?}")
+        }
+    }
+}
+
+fn from_scheduler_state(state: libvsched2::TaskState) -> TaskState {
+    match state {
+        libvsched2::TaskState::Ready => TaskState::Runable,
+        libvsched2::TaskState::Running => TaskState::Running,
+        libvsched2::TaskState::Blocked => TaskState::Blocked,
+        libvsched2::TaskState::Exited => TaskState::Exited,
+    }
+}
+
+const fn clamp_kernel_priority(priority: usize) -> isize {
+    if priority > 15 {
+        15
+    } else {
+        priority as isize
+    }
+}
+
+// Q-005 边界值；编译期检查，运行期由 scheduler 选择路径继续验证。
+const _: () = {
+    assert!(clamp_kernel_priority(0) == 0);
+    assert!(clamp_kernel_priority(1) == 1);
+    assert!(clamp_kernel_priority(15) == 15);
+    assert!(clamp_kernel_priority(16) == 15);
+    assert!(clamp_kernel_priority(99) == 15);
+};
+
 impl libvsched2::Task for Task {
     #[doc = r" 任务状态"]
     fn state(&self) -> libvsched2::TaskState {
         log::debug!("Calling Task::state.");
-        let state = TaskInner::state(&self.0);
-        let res = match state {
-            TaskState::Running => libvsched2::TaskState::Running,
-            TaskState::Runable => libvsched2::TaskState::Ready,
-            TaskState::Waked => libvsched2::TaskState::Ready,
-            TaskState::Blocked => libvsched2::TaskState::Blocked,
-            TaskState::Blocking => libvsched2::TaskState::Blocking,
-            TaskState::Exited => libvsched2::TaskState::Exited,
-        };
+        let state = self.0.state_unlocked();
+        let res = to_scheduler_state(state);
         log::debug!("Returned from Task::state.");
         res
     }
@@ -43,86 +74,43 @@ impl libvsched2::Task for Task {
     #[doc = r" 设置任务状态"]
     fn set_state(&self, state: libvsched2::TaskState) -> libvsched2::TaskState {
         log::debug!("Calling Task::set_state.");
-        let mut guard = self.0.state_lock_manual();
-        let prev_state = **guard;
-        let curr_state = match state {
-            libvsched2::TaskState::Running => TaskState::Running,
-            libvsched2::TaskState::Ready => TaskState::Runable,
-            libvsched2::TaskState::Blocked => TaskState::Blocked,
-            libvsched2::TaskState::Exited => TaskState::Exited,
-            libvsched2::TaskState::Blocking => TaskState::Blocking,
-        };
-        **guard = curr_state;
-        drop(ManuallyDrop::into_inner(guard));
+        let prev_state = self.0.state_unlocked();
+        self.0.set_state_unlocked(from_scheduler_state(state));
         log::debug!("Returned from Task::set_state.");
-        match prev_state {
-            TaskState::Running => libvsched2::TaskState::Running,
-            TaskState::Runable => libvsched2::TaskState::Ready,
-            TaskState::Waked => libvsched2::TaskState::Ready,
-            TaskState::Blocked => libvsched2::TaskState::Blocked,
-            TaskState::Blocking => libvsched2::TaskState::Blocking,
-            TaskState::Exited => libvsched2::TaskState::Exited,
-        }
+        to_scheduler_state(prev_state)
     }
 
-    #[doc = r" 根据任务当前的状态，修改任务状态为参数中的对应值。返回任务的旧状态。"]
-    #[doc = r""]
-    #[doc = r" 该接口对任务状态的所有比较和修改需要实现为一个原子操作，从而防止多核下任务阻塞和唤醒相关的同步问题。"]
-    fn match_set_state(
-        &self,
-        state_from_ready: libvsched2::TaskState,
-        state_from_running: libvsched2::TaskState,
-        state_from_blocked: libvsched2::TaskState,
-        state_from_exited: libvsched2::TaskState,
-        state_from_blocking: libvsched2::TaskState,
-    ) -> libvsched2::TaskState {
-        log::debug!("Calling Task::match_set_state.");
-        let mut guard = self.0.state_lock_manual();
-        let prev_state = **guard;
-        let state = match prev_state {
-            TaskState::Running => state_from_running,
-            TaskState::Runable => state_from_ready,
-            TaskState::Blocked => state_from_blocked,
-            TaskState::Exited => state_from_exited,
-            TaskState::Blocking => state_from_blocking,
-            TaskState::Waked => state_from_ready,
-        };
-        let curr_state = match state {
-            libvsched2::TaskState::Running => TaskState::Running,
-            libvsched2::TaskState::Ready => TaskState::Runable,
-            libvsched2::TaskState::Blocked => TaskState::Blocked,
-            libvsched2::TaskState::Exited => TaskState::Exited,
-            libvsched2::TaskState::Blocking => TaskState::Blocking,
-        };
-        **guard = curr_state;
-        drop(ManuallyDrop::into_inner(guard));
-        log::debug!("Returned from Task::set_state.");
-        match prev_state {
-            TaskState::Running => libvsched2::TaskState::Running,
-            TaskState::Runable => libvsched2::TaskState::Ready,
-            TaskState::Waked => libvsched2::TaskState::Ready,
-            TaskState::Blocked => libvsched2::TaskState::Blocked,
-            TaskState::Blocking => libvsched2::TaskState::Blocking,
-            TaskState::Exited => libvsched2::TaskState::Exited,
-        }
+    fn set_action(&self, action: libvsched2::SchedAction) -> libvsched2::SchedAction {
+        self.0.set_sched_action(action)
     }
+
+    fn state_lock_acquire(&self) -> *const () {
+        self.0.state_lock_acquire();
+        self as *const Task as *const ()
+    }
+
+    fn state_lock_release(&self, lock: *const ()) {
+        assert_eq!(
+            lock, self as *const Task as *const (),
+            "state lock token belongs to another task"
+        );
+        self.0.state_lock_release();
+    }
+
     #[doc = r" 任务优先级"]
     fn priority(&self) -> isize {
-        log::debug!("Calling and returned from Task::priority.");
-        0
+        let priority = self.0.get_sched_status().priority;
+        // 目标调度器以 0 为最高、15 为最低。OS 策略到该值的转换留给 A5，
+        // 这里只保证内核任务不会把越界值交给共享调度器。
+        clamp_kernel_priority(priority)
     }
 
-    #[doc = r" 判断任务为线程或协程，依据是保存的上下文类型"]
-    #[doc = r""]
-    #[doc = r" 根据最新保存的上下文类型不同，线程和协程可以互相转化"]
-    fn is_coroutine(&self) -> bool {
-        log::debug!("Calling Task::is_coroutine.");
-        // #[cfg(feature = "thread-api")]
-        let res = { !self.0.have_stack_ctx() };
-        // #[cfg(not(feature = "thread-api"))]
-        // let res = { true };
-        log::debug!("Returned from Task::is_coroutine.");
-        res
+    fn context_type(&self) -> libvsched2::ContextType {
+        match self.0.saved_context_type() {
+            None => libvsched2::ContextType::Coroutine,
+            Some(taskctx::CtxType::Thread) => libvsched2::ContextType::Thread,
+            Some(taskctx::CtxType::Interrupt) => libvsched2::ContextType::Trap,
+        }
     }
 
     #[doc = r" 获取任务所处的进程id，也就是任务所处地址空间的所属进程的id，"]
@@ -165,39 +153,28 @@ impl libvsched2::Task for Task {
     //     todo!()
     // }
 
-    #[doc = r" 恢复寄存器上下文（可能为线程上下文或trap上下文）"]
-    fn restore_context(&self) {
-        // #[cfg(any(feature = "thread-api", feature = "preempt"))]
-        // {
-        //     log::debug!("Calling Task::restore_context.");
-        //     use crate::restore_from_stack_ctx;
-        //     // restore_from_stack_ctx接收的参数为&Arc类型，不涉及引用计数更改。此处用Arc包装只是为了适配已有的接口。
-        //     let self_ref = unsafe {
-        //         ManuallyDrop::new(Arc::from_raw(self as *const Task as *const taskctx::Task))
-        //     };
-        //     log::debug!("Task::restore_context: before restore");
-        //     restore_from_stack_ctx(&self_ref);
-        // }
-        // #[cfg(not(any(feature = "thread-api", feature = "preempt")))]
-        // {
-        //     todo!()
-        // }
-        log::debug!("Calling Task::restore_context.");
-        use crate::restore_from_stack_ctx;
-        // restore_from_stack_ctx接收的参数为&Arc类型，不涉及引用计数更改。此处用Arc包装只是为了适配已有的接口。
+    fn restore_thread_context(&self) {
+        use crate::restore_thread_from_stack_ctx;
+        // 参数为 &Arc，不增加引用计数；Task 的地址与内部 taskctx::Task 相同。
         let self_ref = unsafe {
             ManuallyDrop::new(Arc::from_raw(self as *const Task as *const taskctx::Task))
         };
-        log::debug!("Task::restore_context: before restore");
-        restore_from_stack_ctx(&self_ref);
-        panic!("`restore_context`: unreachable!");
+        restore_thread_from_stack_ctx(&self_ref);
+        panic!("`restore_thread_context`: unreachable!");
+    }
+
+    fn restore_trap_context(&self) {
+        use crate::restore_trap_from_stack_ctx;
+        let self_ref = unsafe {
+            ManuallyDrop::new(Arc::from_raw(self as *const Task as *const taskctx::Task))
+        };
+        restore_trap_from_stack_ctx(&self_ref);
+        panic!("`restore_trap_context`: unreachable!");
     }
 
     #[doc = r" 恢复协程上下文，函数返回时自动保存了协程上下文"]
-    fn poll(&self) -> Poll<isize> {
+    fn poll(&self, cx: &mut Context<'_>) -> Poll<isize> {
         log::debug!("Calling Task::poll.");
-        let waker = taskctx::waker_from_task(&self.0 as *const _);
-        let cx = &mut Context::from_waker(&waker);
         // let sip = riscv::register::sip::read();
         // log::info!(
         //     "poll: \nsip: timer: {}, software: {}, external: {}",
@@ -219,6 +196,18 @@ impl libvsched2::Task for Task {
         log::debug!("Calling Task::set_return_value.");
         self.0.set_exit_code(value);
         log::debug!("Returned from Task::set_return_value.");
+    }
+
+    fn set_wake_data(&self, data: u64) {
+        self.0.set_wake_data(data);
+    }
+
+    fn set_irq_state(&self, state: usize) {
+        self.0.set_irq_state(state);
+    }
+
+    fn get_irq_state(&self) -> usize {
+        self.0.irq_state()
     }
 
     #[doc = r" 判断任务是否为内核态任务"]
@@ -393,10 +382,14 @@ impl libvsched2::TrapInfo for TrapInfo {
 
     #[doc = r" 处理trap。参数为被trap的任务。"]
     #[doc = r" 当被trap的任务与trap处理无关时（例如外部中断），参数为None。"]
-    fn handle(&self, task: Option<*const ()>) {
+    fn handle(&self, task: Option<*const ()>, _is_shadow: bool) -> isize {
+        // C7 才实现非阻塞 handler 与子服务任务委派；C6 的普通 trap 路径仍被
+        // 门禁拒绝。这里保留原有处理调用以完成接口适配，不把返回值当作
+        // A3/Q-012 的完成证据。
         log::debug!("Calling TrapInfo::handle.");
         block_on(vsched2_trap_handle(&self.0, task));
         log::debug!("Returned from TrapInfo::handle.");
+        0
     }
 
     #[doc = r" 释放trap信息。"]
@@ -427,6 +420,18 @@ impl libvsched2::TrapInfo for TrapInfo {
         let res = Arc::into_raw(task_ref) as *const ();
         log::debug!("Returned from TrapInfo::new_handler.");
         res
+    }
+}
+
+struct IrqImpl;
+
+impl libvsched2::Irq for IrqImpl {
+    fn disable() -> usize {
+        IrqSave::acquire()
+    }
+
+    fn restore(state: usize) {
+        IrqSave::release(state);
     }
 }
 
@@ -703,6 +708,7 @@ fn block_on<F: Future>(fut: F) -> F::Output {
 pub(crate) fn init_vsched2() {
     info!("into init_vsched2()");
     libvsched2::init_vtable_Context::<ContextImpl>();
+    libvsched2::init_vtable_Irq::<IrqImpl>();
     libvsched2::init_vtable_SMP::<SMPImpl>();
     libvsched2::init_vtable_Stack::<Stack>();
     libvsched2::init_vtable_Task::<Task>();

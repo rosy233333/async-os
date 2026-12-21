@@ -3,6 +3,9 @@
 #     - `ARCH`: Target architecture: x86_64, riscv64, aarch64
 #     - `PLATFORM`: Target platform in the `platforms` directory
 #     - `SMP`: Number of CPUs
+#     - `CPU_NUM`: Number of CPUs compiled into vSched2 (must equal SMP)
+#     - `VSCHED2_DIR`: Clean checkout of the pinned scheduler commit
+#     - `VDSO_LOG`: Generate the vDSO with logging enabled (0/1, default 1)
 #     - `MODE`: Build mode: release, debug
 #     - `LOG:` Logging level: warn, error, info, debug, trace
 #     - `V`: Verbose level: (empty), 1, 2
@@ -31,6 +34,7 @@
 ARCH ?= riscv64
 PLATFORM ?=
 SMP ?= 1
+CPU_NUM ?= $(SMP)
 MODE ?= release
 LOG ?= off
 V ?=
@@ -126,11 +130,18 @@ endif
 export AX_ARCH=$(ARCH)
 export AX_PLATFORM=$(PLATFORM_NAME)
 export AX_SMP=$(SMP)
+export SMP
+export CPU_NUM
 export AX_MODE=$(MODE)
 export AX_LOG=$(LOG)
 export AX_TARGET=$(TARGET)
 export AX_IP=$(IP)
 export AX_GW=$(GW)
+
+VSCHED2_DIR ?= ../vsched2
+VDSO_LOG ?= 1
+export VSCHED2_DIR
+export VDSO_LOG
 
 # Binutils
 CROSS_COMPILE ?= $(ARCH)-linux-musl-
@@ -176,7 +187,11 @@ ifeq ($(A), apps/user_boot)
 	sh ./build_img.sh -a $(ARCH)
 endif
 
-build: user_apps $(OUT_DIR) $(OUT_BIN)
+build: gen_vdso user_apps $(OUT_DIR) $(OUT_BIN)
+
+.PHONY: gen_vdso
+gen_vdso:
+	$(CURDIR)/scripts/gen-vdso.sh
 
 disasm:
 	$(OBJDUMP) $(OUT_ELF) | less

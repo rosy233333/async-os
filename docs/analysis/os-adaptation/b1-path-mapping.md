@@ -14,16 +14,16 @@ applies_to:
 
 # B1：内核任务组的路径映射（O0/O1）
 
-> 范围：A1、A2、A7 形成的内核任务组，对应 O0/O1。A3–A6 的 B 文档由 trap/idle 组和用户边界另补，不在本文。基线：async-os 代码 `c8653c3`、当前文档 `439ad01`；vsched2 B-API `4f71a0d6`；vDSO 模板 `dca791d9`。A1/A2/A7 已于 2026-12-21 通过组评审，本文与 B2–B4 作为 O0/O1 实施输入。
+> 范围：A1、A2、A7 形成的内核任务组，对应 O0/O1。A3–A6 的 B 文档由 trap/idle 组和用户边界另补，不在本文。基线：async-os 代码 `c8653c3`、当前文档 `439ad01`；vsched2 B-API `4f71a0d6`；vDSO 模板 `dca791d9`。A1/A2/A7 已于 2026-12-21 通过组评审，O0/O1 已按 C0 实施；本文保留实施前路径基线，结果见 [B4](b4-validation.md)。
 
 ## 入口链
 
 ```text
-scripts/gen-vdso.sh（目标，尚缺）
+scripts/gen-vdso.sh（O0 已实现）
   └── vdso_crate_template/build_vdso（dca791d9）
         ├── libvsched2.so
         └── vdso_output/libvsched2（宿主 wrapper）
-              ├── vdso/build.rs 校验（目标，当前仍生成）
+              ├── vdso/build.rs 校验（O0 已实现，不再生成）
               └── vdso/src/lib.rs: include .so、load_and_init、VAR 大小
                     └── executor::init → vdso::init
                           └── init_trampoline → init_vsched2 → kernel_init_main
@@ -31,7 +31,7 @@ scripts/gen-vdso.sh（目标，尚缺）
 
 ## 差异清单
 
-| 编号 | 目标（来源） | 当前实现/缺失 | 代码锚点 | 关闭点 |
+| 编号 | 目标（来源） | 实施前实现/缺失 | 代码锚点 | 关闭点 |
 |---|---|---|---|---|
 | G-01 独立生成入口 | `scripts/gen-vdso.sh` 在 cargo 前生成；生成器内部工具可自主选择（A1） | 只有 `vdso/build.rs` 在编译中调用 `build_vdso`；无脚本 | `vdso/build.rs:4-11`、`vdso/Cargo.toml:26`、`.gitignore:8` | T01/T02 |
 | G-02 固定输入 | 固定 vsched2 SHA、模板 SHA、helper、toolchain、`CPU_NUM/SMP`；写 stamp（A1） | 当前只固定 toolchain/feature；模板与 vsched2 由工作区决定；helper 已由 `4f71a0d6` 同步到 `dca791d9` | `vdso/build.rs:4-9`、`vdso/Cargo.toml:26`、`vdso_output/VDSO_STAMP`（目标） | T01 |
@@ -60,4 +60,4 @@ scripts/gen-vdso.sh（目标，尚缺）
 
 ## 下一步
 
-本表与 [B2](b2-interface-changes.md) 的接口差异、[B3](b3-change-inventory.md) 的改动依赖、[B4](b4-validation.md) 的验证编号一起使用。A1/A2/A7、B1–B4 和 [C0](../../plans/0001-scheduler-adaptation/c0-slices.md) 已于 2026-12-21 评审通过，O0/O1 按 C0 实施。
+本表与 [B2](b2-interface-changes.md) 的接口差异、[B3](b3-change-inventory.md) 的改动依赖、[B4](b4-validation.md) 的验证编号一起使用。A1/A2/A7、B1–B4 和 [C0](../../plans/0001-scheduler-adaptation/c0-slices.md) 已于 2026-12-21 评审通过；O0/O1 已完成生成与 B-API 编译，运行验收等 C8，记录见 [B4](b4-validation.md)。

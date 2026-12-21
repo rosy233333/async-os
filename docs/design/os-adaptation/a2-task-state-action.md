@@ -24,7 +24,9 @@ applies_to:
 
 > **必读**：先读 [coroutine-model.md](coroutine-model.md)。本项目的协程与一般协程不同（平级上下文、栈所有权转移、函数入口可 async 包装）；按一般协程假设会写错栈和上下文。
 
-> **12/21 核对（C2/C6 接口）**：合作者 `4f71a0d6` 的 `Task` 仍包含 `thread_stack`、`set_return_value`、`set_irq_state`/`get_irq_state`。当前 OS 已有前两项和 `set_pid`，没有 IRQ 存取方法。A2 已覆盖 IRQ 状态的字段和 `usize` 语义，但没有审定 `thread_stack` 在 C4/C8 栈所有权下的返回对象和转移责任；当前实现取出 `StackCtx.kstack` 后 `Box::into_raw`，不能直接当作目标语义。C6 的 R-002 也把 K/线程栈交接留到 C8，B1/O1 需列出并核对。
+> **12/21 核对（C2/C6 接口）**：合作者 `4f71a0d6` 的 `Task` 仍包含 `thread_stack`、`set_return_value`、`set_irq_state`/`get_irq_state`。当前 OS 已有前两项和 `set_pid`，没有 IRQ 存取方法。A2 已覆盖 IRQ 状态的字段和 `usize` 语义，但没有审定 `thread_stack` 在 C4/C8 栈所有权下的返回对象和转移责任；当前实现取出 `StackCtx.kstack` 后 `Box::into_raw`，不能直接当作目标语义。C6 的 R-002 把 K/线程栈交接留到 C8；B1 已列出，O1 只保留接口实现，C8 核对。
+>
+> **12/21 实施记录（O1）**：C6 `Task` 的 20 个方法已实现；`TaskInner` 增加独立状态锁、action、wake data、IRQ state，`Task` 只做四态映射；拆分线程/trap 恢复，`TrapInfo` 完成 C6 签名适配，内核注册 `Irq`。等待队列/定时器只登记 Waker，线程让权/阻塞/退出与协程让权/退出改用调度器 API。`coroutine_test` 与 `thread_test` 在 `SMP=1`、`SMP=4` 下完成 B-API 编译；真实运行和栈交接仍等 C8。`TrapInfo::handle` 暂保留 C6 的阻塞兼容实现，旧用户任务/信号路径仍未清理；详见 [B4](../../analysis/os-adaptation/b4-validation.md)。
 
 ## 问题/目标/非目标
 
@@ -49,7 +51,7 @@ applies_to:
 - 不设计接收队列/跨进程唤醒（A6）；
 - 不改 vsched2 的状态机。
 
-## 现状（代码锚点）
+## 设计前现状（代码锚点，O1 前）
 
 | 位置 | 事实 |
 |---|---|
@@ -246,12 +248,13 @@ Q-011 的结论（vsched2 D-007/Q-077，`244a29c`）：
 
 ### Q-005 优先级核对（已决定）
 
-- 当前代码：`TaskInner` 的 `SchedStatus` 默认 `SCHED_FIFO/1`（`modules/taskctx/src/task.rs:248-251`、`:289-292`）；`sched_setparam` 对 `SCHED_OTHER`/`BATCH`/`IDLE` 只接受 0，对 `FIFO`/`RR` 接受 1–99（`modules/syscall/src/syscall_task/imp/schedule.rs:169-188`）。vsched2 的优先级是 `0` 最高、`15` 最低（`build.rs:20-22`）。
-- 12/21 检索当前 Rust 源码：任务构造只把默认优先级写为 `1`（`TaskInner::new`、`new_user` 两处）；没有把 16–99 硬编码到任何任务。`set_priority` 当前是返回 `false` 的占位实现；`sched_setparam` 仍可接受调用者运行时传入的 0 或 1–99。
-- 已决定：A2 的内核 `Task` 直接返回 `sched_status.priority`，并把返回值限制在 0–15 之间；大于 15 时按 15 处理（字段是无符号整数，小于 0 不会发生），不在内核 vtable 做 POSIX 方向反转。默认内核任务因此从旧实现的 `0` 变为 `1`，handler 仍按 A3 取 `0`，K/idle 取最低。
+- O1 前代码：`TaskInner` 的 `SchedStatus` 默认 `SCHED_FIFO/1`（`modules/taskctx/src/task.rs:248-251`、`:289-292`）；`sched_setparam` 对 `SCHED_OTHER`/`BATCH`/`IDLE` 只接受 0，对 `FIFO`/`RR` 接受 1–99（`modules/syscall/src/syscall_task/imp/schedule.rs:169-188`）。vsched2 的优先级是 `0` 最高、`15` 最低（`build.rs:20-22`）。
+- 12/21 检索 O1 前 Rust 源码：任务构造只把默认优先级写为 `1`（`TaskInner::new`、`new_user` 两处）；没有把 16–99 硬编码到任何任务。`set_priority` 当前是返回 `false` 的占位实现；`sched_setparam` 仍可接受调用者运行时传入的 0 或 1–99。
+- 已决定：A2 的内核 `Task` 直接返回 `sched_status.priority`，并把返回值限制在 0–15 之间；大于 15 时按 15 处理（字段是无符号整数，小于 0 不会发生），不在内核 vtable 做 POSIX 方向反转。默认内核任务因此从旧实现的 `0` 变为 `1`，handler 构造默认 `0`，K/idle 取最低。
+- O1 实施：handler 构造写 `0`，其余内核任务默认 `1`；`Task::priority` 调用同一限制函数，0/1/15/16/99 的边界以编译期断言检查。K/idle 的取值仍随 A3/A4 实现。
 - 用户任务不在内核 vtable。用户可见的 POSIX 策略到 vsched2 的转换属于 A5：`SCHED_OTHER/BATCH/IDLE` 的 0 映射到最低，`FIFO/RR` 的更大数值映射到更小数值（例如 1 最低、99 最高）。运行时 `sched_setparam` 的 16–99 不能直接作用于内核任务；A5/A2 后续要让该路径只写用户任务或做策略转换。
 
-## OS 内部改动（供 B1 使用，不是实施步骤）
+## OS 内部改动（O1 已实施 1–3、5–9、11；第 4 项保留旧信号路径，第 10 项中 K/idle 属 A3/A4）
 
 1. `TaskState` 不立即删除/重命名；`Task::state`/`set_state` 做四态映射，`Blocking/Waked` panic；O7 再清理旧变体。
 2. `TaskInner` 增加 `action: UnsafeCell<SchedAction>`、任务创建标记（K/idle 不要求独立枚举）、`wake_data: AtomicU64`、IRQ 状态 `AtomicUsize`。
@@ -287,13 +290,14 @@ Q-011 的结论（vsched2 D-007/Q-077，`244a29c`）：
 
 ## 未决/风险
 
-1. **状态锁调用点审计**：契约要求所有 `state`/`set_state`/`set_action` 都在状态锁内；OS 旧代码仍有锁外调用，B1 要逐项审计（对应 vsched2 Q-076）。
+1. **状态锁调用点审计**：O1 已让调度器接口使用不可重入锁并让等待/定时/线程路径不再写状态；旧用户任务信号、executor 退出和异步 syscall 路径仍保留旧状态操作，留待 A5，不能继续外推到新路径。
 2. **Waker 生命周期**：OS 等待队列/定时器保存的 Waker 指向调度器任务；任务退出/队列销毁前必须注销，避免悬垂唤醒；同一阻塞周期只支持一个 Waker。
 3. **旧 `taskctx::wakeup_task` 调用点**：`signal.rs` 等仍有直接调用；A5 前必须区分内核任务/用户任务，不能继续用旧状态机。
 4. **K 的 TCB/栈**：K 使用独立内核栈和 `StackCtx`；A3 决定构造器和生命周期，`run_shadow_task` 的 `current_stack` 交接要单独验证。
-5. **`sstatus.SPP`**：trap frame 的 `sstatus` 必须来自 trap 入口；旧 `TrapFrame::init_user_context` 构造的帧不能用于 K。
+5. **`sstatus.SPP`**：O1 的 `restore_trap_context` 已按 `sstatus.SPP` 选择 `preempt_return`/`user_return`；K 的用户 trap 帧来源和真实恢复仍由 A3/C8 验证。
 6. **旧用户任务路径**：`TaskInner::new_user`/`utrap_frame` 在 A5 前仍可能存在；B1 要逐个检查内核 vtable 调用点，避免误恢复。
-7. **`thread_stack` 的栈移交**：当前实现从 `StackCtx` 取出 `kstack` 并以裸指针交给调度器；目标 C4/C8 的栈所有权链和回收时机需要确认该指针代表哪个对象、谁负责回收、是否允许再次调用。B1/O1 必须给出结论。
+7. **`thread_stack` 的栈移交**：O1 只保留现有接口实现以完成编译；从 `StackCtx` 取出 `kstack` 并以裸指针交给调度器的语义尚未审定。C4/C8 需要确认该指针代表哪个对象、谁负责回收、是否允许再次调用；不能用本组的编译通过替代。
+8. **handler 与旧用户路径**：`TrapInfo::handle` 只完成 C6 签名适配，仍保留旧的阻塞调用并返回 0；C7/A3/Q-012 才定义真正的非阻塞处理、委派和唯一完成方。`taskctx::wakeup_task` 与 executor 退出/异步 syscall 的旧状态路径不在 O1 验收范围内。
 
 ## 相关文档
 

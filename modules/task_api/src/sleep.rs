@@ -5,39 +5,21 @@ use core::{
 };
 use kernel_guard::{BaseGuard, NoPreemptIrqSave};
 
-#[derive(Debug)]
 pub struct SleepFuture {
     #[cfg(feature = "irq")]
     _has_sleep: bool,
-    _irq_state: <NoPreemptIrqSave as BaseGuard>::State,
     deadline: axhal::time::TimeValue,
 }
 
 impl SleepFuture {
+    /// 保留原有构造签名；调度器接口自身处理 IRQ 保存，不再使用该值。
     pub fn new(
         deadline: axhal::time::TimeValue,
         _irq_state: <NoPreemptIrqSave as BaseGuard>::State,
     ) -> Self {
-        // #[cfg(feature = "thread-api")]
-        // return Self {
-        //     #[cfg(feature = "irq")]
-        //     _has_sleep: false,
-        //     // #[cfg(feature = "irq")]
-        //     _irq_state: Default::default(),
-        //     deadline,
-        // };
-        // #[cfg(not(feature = "thread-api"))]
-        // Self {
-        //     #[cfg(feature = "irq")]
-        //     _has_sleep: false,
-        //     // #[cfg(feature = "irq")]
-        //     _irq_state: NoPreemptIrqSave::acquire(),
-        //     deadline,
-        // }
         Self {
             #[cfg(feature = "irq")]
             _has_sleep: false,
-            _irq_state,
             deadline,
         }
     }
@@ -58,17 +40,20 @@ impl Future for SleepFuture {
                 crate::set_alarm_wakeup(deadline, _cx.waker().clone());
                 Poll::Pending
             } else {
-                // 恢复中断状态
                 crate::cancel_alarm(_cx.waker());
-                NoPreemptIrqSave::release(this._irq_state);
                 Poll::Ready(axhal::time::current_time() >= deadline)
             }
             #[cfg(not(feature = "irq"))]
             {
-                NoPreemptIrqSave::release(this._irq_state);
                 axhal::time::busy_wait_until(deadline);
                 Poll::Ready(true)
             }
         }
+    }
+}
+
+impl core::fmt::Debug for SleepFuture {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("SleepFuture")
     }
 }

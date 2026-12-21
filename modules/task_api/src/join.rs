@@ -1,31 +1,26 @@
-use crate::current_task;
 use core::{
     future::Future,
+    mem::ManuallyDrop,
     ops::Deref,
     pin::Pin,
     task::{Context, Poll},
 };
 use kernel_guard::{BaseGuard, NoPreemptIrqSave};
-use log::warn;
 use taskctx::TaskRef;
 
 pub struct JoinFuture {
     _task: TaskRef,
     res: Option<i32>,
-    _irq_state: <NoPreemptIrqSave as BaseGuard>::State,
 }
 
 impl JoinFuture {
+    /// 保留原有构造签名；调度器接口自身处理 IRQ 保存，不再使用该值。
     pub fn new(
         _task: TaskRef,
         res: Option<i32>,
         _irq_state: <NoPreemptIrqSave as BaseGuard>::State,
     ) -> Self {
-        Self {
-            _task,
-            res,
-            _irq_state,
-        }
+        Self { _task, res }
     }
 }
 
@@ -41,23 +36,18 @@ impl Future for JoinFuture {
         }
         #[cfg(not(feature = "thread-api"))]
         {
-            use core::mem::ManuallyDrop;
             if this.res.is_none() {
-                // 在将waker放入任务的waker队列期间，保持任务状态不变。
+                // 在目标状态锁内检查退出并登记 Waker，避免退出通知与登记交错。
                 let guard = this._task.state_lock_manual();
                 if **guard == taskctx::TaskState::Exited {
                     drop(ManuallyDrop::into_inner(guard));
-                    NoPreemptIrqSave::release(this._irq_state);
                     Poll::Ready(Some(this._task.get_exit_code() as i32))
                 } else {
-                    // warn!("{} join {}", current_task().id_name(), this._task.id_name());
                     this._task.join(_cx.waker().clone());
                     drop(ManuallyDrop::into_inner(guard));
-                    // this._irq_state = NoPreemptIrqSave::acquire();
                     Poll::Pending
                 }
             } else {
-                NoPreemptIrqSave::release(this._irq_state);
                 Poll::Ready(this.res.take())
             }
         }

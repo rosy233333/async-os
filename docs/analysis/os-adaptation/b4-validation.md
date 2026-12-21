@@ -13,7 +13,7 @@ applies_to:
 
 # B4：内核任务组的验证映射（O0/O1）
 
-> 测试场景和通过标准以 [A7](../../design/os-adaptation/a7-test-build.md) 为准；本文只把 [B1](b1-path-mapping.md) 的差异编号映射到测试，不再定义第二套验收。当前没有任何本轮通过记录。
+> 测试场景和通过标准以 [A7](../../design/os-adaptation/a7-test-build.md) 为准；本文只把 [B1](b1-path-mapping.md) 的差异编号映射到测试，不再定义第二套验收。2026-12-21 已执行 O0/O1 的生成与 B-API 编译；B-RUN 及依赖 C7/C8/C9 的运行场景未执行。
 
 ## 差异到测试的映射
 
@@ -31,21 +31,57 @@ applies_to:
 
 ## 构建与运行命令
 
-沿用 [A7](../../design/os-adaptation/a7-test-build.md) 和 [测试分析](test-plan.md)：
+`VSCHED2_DIR` 必须指向固定 `4f71a0d6` 的干净检出；本机核对时使用
+`target/vdso-inputs/vsched2`（从合作者仓库取出的该提交）。默认的 `../vsched2`
+当前是离线镜像 `99cb356`，脚本会拒绝它。模板固定使用相邻的
+`../vdso_crate_template@dca791d9`。
 
 ```text
-# O0 先实现独立生成入口和 build.rs 校验后
+# O0/O1 已验证的生成与编译
+export VSCHED2_DIR=<pinned 4f71a0d6 checkout>
 SMP=1 CPU_NUM=1 scripts/gen-vdso.sh
+SMP=1 CPU_NUM=1 make build A=apps/coroutine_test
+SMP=1 CPU_NUM=1 make build A=apps/thread_test
+
+SMP=4 CPU_NUM=4 scripts/gen-vdso.sh
+SMP=4 CPU_NUM=4 make build A=apps/coroutine_test
+SMP=4 CPU_NUM=4 make build A=apps/thread_test
+
+# C8/B-RUN 到达后再执行；本轮未跑
 SMP=1 CPU_NUM=1 make run A=apps/coroutine_test
 SMP=1 CPU_NUM=1 make run A=apps/thread_test
-
-# 接口和单核通过后
-SMP=4 CPU_NUM=4 scripts/gen-vdso.sh
 SMP=4 CPU_NUM=4 make run A=apps/coroutine_test
 SMP=4 CPU_NUM=4 make run A=apps/thread_test
 ```
 
-当前 `scripts/gen-vdso.sh` 不存在，不能把这些命令记作已执行；O0 先完成入口再启用。最小内核验证入口沿用现有 `apps/coroutine_test` → `apps/thread_test`，不另建 hello 类应用。
+生成入口已经存在并由 Makefile 自动调用。最小内核验证入口沿用现有
+`apps/coroutine_test` → `apps/thread_test`，不另建 hello 类应用。上面列出的
+`make run` 是后续 B-RUN 命令，不能在 C8 未提供时记作通过。
+
+## O0/O1 执行记录（2026-12-21）
+
+| 检查 | 执行/证据 | 结果 |
+|---|---|---|
+| 固定输入生成 | `SMP=1/4 CPU_NUM=1/4 scripts/gen-vdso.sh --force`；输入为 `4f71a0d6`、模板 `dca791d9`、`nightly-2026-05-26`；核对 `VDSO_STAMP`、导出表、生成的 `api.rs` 和 ELF `.dynsym` | 通过；`.so` 53 个导出、8 个 vtable、43 个函数；wrapper 的每个函数偏移与 ELF 值一致 |
+| 干净生成 | 删除整个 `vdso_output` 后运行脚本 | 通过；wrapper 的 `Cargo.lock` seed 固定为当前解析（`x86_64=0.15.4`）且未被 Cargo 改写；否则脚本/构建应失败 |
+| 生成器拒绝旧输入 | 用默认 `../vsched2@99cb356` 运行脚本；`SMP=4 CPU_NUM=2`；缺失 stamp；篡改 stamp 的 `smp` | 全部按预期失败并给出原因，没有静默使用旧产物 |
+| 重复生成 | 同一输入再次 `--force`，比较 `.so` 与 stamp | 哈希一致 |
+| helper 来源 | `cargo metadata` 分别读取 `.so` 的 `vdso_wrapper` 与宿主 `libvsched2` 两个 Cargo 根 | wrapper 解析为模板本地 path，宿主解析为固定 git rev；两者均为 `dca791d9` |
+| VVAR 大小 | `cargo rustc ... -- -Zprint-type-sizes` 测 `VvarData` | `CPU_NUM=1`：115752 B / 29 页；`CPU_NUM=4`：121968 B / 30 页；stamp 与页数一致 |
+| 日志开关 | `VDSO_LOG=0` 生成并编译 `coroutine_test`；`VDSO_LOG=1` 生成并编译 | 均通过；关闭日志时不导出 `init_log` |
+| B-API 编译 | `SMP=1` 与 `SMP=4` 下分别编译 `apps/coroutine_test`、`apps/thread_test` | 全部通过；`thread_test` 启用 `thread-api` 路径 |
+| unsafe ABI | 生成校验检查 `shared_notify`、`retry_shared_wake` 的生成签名和 vtable 表项 | 通过；wrapper 与 C 函数指针保留 `unsafe` |
+| 调用样例 | `shared_notify`/`retry_shared_wake` 的编译样例，以及缺少 `unsafe` 的负例 | **未执行**；本次只校验生成签名与 vtable 的 `unsafe` 属性 |
+| 运行 | `make run ...`、真实 yield/线程/提前唤醒/退出、T03 运行部分、T04 | **未跑**；C6 没有可运行的选择循环，需等 C8/B-RUN |
+
+### O1 代码核对
+
+- `Task` 的 C6 20 个方法已实现；状态只接受调度器四态，内部 `Blocking`/`Waked` 泄漏时 panic。
+- 状态锁由独立原子标志 + 关中断实现，`state`/`set_state`/`set_action` 由调用方持锁；`TaskInner` 已有 action、wake data、IRQ state，`Task` 实现改用无锁访问器。
+- `restore_thread_context`/`restore_trap_context` 已拆分；trap 恢复按 `sstatus.SPP` 选择 `preempt_return`/`user_return`。`Task::context_type` 从 `StackCtx` 判定。
+- `Irq` 已实现并注册；`priority` 直接读取 `sched_status.priority` 并限制在 0–15，handler 构造默认优先级为 0（Q-005 的边界值由编译期断言覆盖）。
+- `WaitTaskList`、定时器不再写任务状态；线程等待和 join 使用 `scheduler_waker` + `park_current`；协程的 yield/exit future 转给调度器 API；线程 yield/exit 使用调度器入口。`taskctx::wakeup_task`、executor 退出/异步 syscall 和网络模块的旧 Waker 调用仍留给 A5/兼容路径，不作为新等待机制。
+- `TrapInfo::handle` 只完成 C6 签名适配，仍保留旧的阻塞实现并返回 0；这不是 A3/C7 的最终 handler。`thread_stack` 语义仍未审定，等 C8。
 
 ## 不能由本组证明的内容
 

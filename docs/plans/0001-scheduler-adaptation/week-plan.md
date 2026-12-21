@@ -18,22 +18,22 @@ status: active
 - 按实施组放行 A/B/C：先完成内核任务组的 A1/A2/A7 及 O0/O1 的 B、C 切片，再进入实现；trap/idle 组随后根据 C6/C7 实际接口补 A3/A4 和对应 B；A5/A6 只写内核可见边界。分组规则见 [0001 的 A 完成门槛](README.md#a-的完成门槛)。
 - 本周不验收用户来源 trap；最小用户入口由用户负责，不列入本周期。
 - 按现行 per-CPU K 设计，K 未完成时本核不运行用户任务。本周按该限制选择测例，不要求实现下一轮影子任务迁移；Q-012 是 handler 内任务构造是否有阻塞点的问题，仍需在 O3 前决定。
-- Q-013 的 helper 策略已落地：模板按 `dca791d9`、工具链按 `nightly-2026-05-26`；合作者 `4f71a0d6` 已同步 vsched2 两处 `vdso_helper` 声明和锁文件。实际生成后仍需核对两个 Cargo 根，T01 尚未执行。
+- Q-013 的 helper 策略已落地：模板按 `dca791d9`、工具链按 `nightly-2026-05-26`；合作者 `4f71a0d6` 已同步 vsched2 两处 `vdso_helper` 声明和锁文件。O0 已完成实际生成并核对两个 Cargo 根，生成/符号/helper/VVAR 部分通过，运行场景仍等 C8。
 - Q-005 已定：A2 的内核 `Task` 直接使用 `sched_status.priority`，并把结果限制在 0–15（大于 15 时按 15）；代码检索没有发现硬编码的 16–99，只有构造时的默认值 1。用户任务的 POSIX 策略转换留给 A5。
 
 ## 当前状态（2026-12-21）
 
-**阶段 C 实施，内核任务组（A1/A2/A7 → O0/O1）；组评审已通过，开始 O0 生成链。**
+**阶段 C，内核任务组（O0/O1）已完成 B-API 生成与编译；运行验收等 C8/B-RUN。**
 
 | 范围 | 已完成/当前 | 下一步或阻塞 |
 |---|---|---|
-| 设计核对 | [A1](../../design/os-adaptation/a1-vdso-abi.md)、[A2](../../design/os-adaptation/a2-task-state-action.md)、[A7](../../design/os-adaptation/a7-test-build.md) 已于 2026-12-21 通过内核任务组评审，状态转为 `decided` | A2 的 `thread_stack`/栈交接已在 B1 列出，仍需 O1/C8 核对 |
+| 设计核对 | [A1](../../design/os-adaptation/a1-vdso-abi.md)、[A2](../../design/os-adaptation/a2-task-state-action.md)、[A7](../../design/os-adaptation/a7-test-build.md) 已于 2026-12-21 通过内核任务组评审，状态转为 `decided` | A2 的 `thread_stack`/栈交接仍需 C8 核对；handler 最终路径等 A3/C7 |
 | 上游调度器 | 合作者 `4f71a0d6` 已提供 C1–C6；C6 的 K/trap 内部路径可用但普通 trap 仍禁用，R-002 栈交接延后到 C8 | C7 handler、C8 选择/恢复及可运行版本；无接口 tag |
-| vDSO 与构建 | 本地模板和 vsched2 helper 都是 `dca791d9`；helper 策略已落地 | `scripts/gen-vdso.sh` 未实现，`vdso/build.rs` 仍在生成，`vdso_output` 仍是旧产物；T01 未执行 |
-| B/C 与验证 | B1–B4 已评审（`reviewed`），O0/O1 的 [C0](c0-slices.md) 已批准（`approved`）；O0–O4 未开始 | 进入 O0 生成链，再进入 O1 接口适配 |
+| vDSO 与构建 | 模板和 vsched2 helper 都是 `dca791d9`；O0 已落地独立生成与 build.rs 校验；符号/vtable/helper/VVAR 核对通过，1/4 核与日志开关生成/编译通过 | C7–C9 改变接口后重新生成；T01/T02 的运行或调用样例部分在 C8 后继续 |
+| B/C 与验证 | B1–B4 已评审（`reviewed`），O0/O1 的 [C0](c0-slices.md) 已批准；O0/O1 已完成 B-API 编译；运行和线程栈未跑 | C8/B-RUN 到位后补真实测例 |
 | 阻塞/限制 | Q-012 仍开放；Q-014 的内核路径已定、用户映射留给 A5；用户来源 trap 和完整用户调度器不列入本周 | 不在本周通过改写影子任务模型解除 K 同核限制 |
 
-当前最先要做的是 O0 的生成脚本与 wrapper 校验，再完成 O1 的接口适配；A2 的栈语义仍需在 O1/C8 核对，不能用编译通过替代运行验证。
+O0/O1 的编译目标已于 12/21 提前完成；当前最先要做的是 A3/A4 与 Q-012 的方案、C7 实际接口核对，以及等待 C8/B-RUN 后的运行验收。A2 的栈语义仍需在 C8 核对，不能用编译通过替代运行验证。下面七天表保留原排期。
 
 ## 1. 起点与优先讨论的问题
 

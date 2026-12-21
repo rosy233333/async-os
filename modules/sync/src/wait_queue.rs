@@ -33,7 +33,7 @@ impl WaitQueue {
         {
             use kernel_guard::{BaseGuard, NoPreemptIrqSave};
 
-            let waker = current_task().waker();
+            let waker = current_task().scheduler_waker();
             let waker_node = Arc::new(WaitWakerNode::new(waker));
             let state = NoPreemptIrqSave::acquire();
             self.queue.lock().prepare_to_wait(waker_node.clone());
@@ -59,17 +59,18 @@ impl WaitQueue {
     {
         #[cfg(feature = "thread-api")]
         {
-            let waker = current_task().waker();
+            let waker = current_task().scheduler_waker();
             let waker_node = Arc::new(WaitWakerNode::new(waker));
             loop {
                 if _condition() {
                     break;
                 }
+                // 每个等待周期重新准备调度器 Waker；同一任务对象可复用其数据指针。
+                let _ = current_task().scheduler_waker();
                 let state = NoPreemptIrqSave::acquire();
                 self.queue.lock().prepare_to_wait(waker_node.clone());
                 if _condition() {
                     if let Some(_) = self.queue.lock().remove(&waker_node) {
-                        current_task().set_state(task_api::TaskState::Running);
                         NoPreemptIrqSave::release(state);
                         return WaitUntilFuture {
                             _wq: self,
@@ -99,7 +100,7 @@ impl WaitQueue {
     pub fn wait_timeout<'a>(&'a self, _deadline: TimeValue) -> WaitTimeoutFuture<'a> {
         #[cfg(feature = "thread-api")]
         {
-            let waker = current_task().waker();
+            let waker = current_task().scheduler_waker();
             let waker_node = Arc::new(WaitWakerNode::new(waker.clone()));
             let state = NoPreemptIrqSave::acquire();
             self.queue.lock().prepare_to_wait(waker_node.clone());
@@ -143,19 +144,19 @@ impl WaitQueue {
     {
         #[cfg(feature = "thread-api")]
         {
-            let waker = current_task().waker();
+            let waker = current_task().scheduler_waker();
             let waker_node = Arc::new(WaitWakerNode::new(waker.clone()));
             let mut timeout = false;
             loop {
                 if _condition() {
                     break;
                 }
+                let _ = current_task().scheduler_waker();
                 let state = NoPreemptIrqSave::acquire();
                 self.queue.lock().prepare_to_wait(waker_node.clone());
                 set_alarm_wakeup(_deadline, waker.clone());
                 if _condition() {
                     if let Some(_) = self.queue.lock().remove(&waker_node) {
-                        current_task().set_state(task_api::TaskState::Running);
                         NoPreemptIrqSave::release(state);
 
                         cancel_alarm(&waker);

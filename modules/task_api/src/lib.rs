@@ -39,7 +39,8 @@ pub use taskctx::*;
 /// 与任务调度相关的接口都增加了返回值，这是为了保证线程与协程的兼容
 /// 线程与协程的接口返回值都为 Future
 /// 在 async 的环境下，两种接口都可以使用，但使用协程时，需要手动 await
-/// 在线程环境下，直接使用即可
+/// 在线程环境下，直接使用即可。阻塞、让权和退出由调度器根据 action 决定，
+/// OS 侧不再通过 `set_state` 预先改变任务状态。
 ///
 /// ```rust
 /// // 在 async 的环境下，可以使用两种接口
@@ -62,9 +63,10 @@ pub trait TaskApi {
 
     fn yield_now() -> YieldFuture;
 
-    /// 注意：该函数不会设置任务状态。应该先将任务状态设置为Blocking再调用该函数。
+    /// 将当前任务停放到下一次外部 Waker 唤醒。
     ///
-    /// 这样设计的目的是保证任务在加入等待队列前就已经设置为Blocking。
+    /// 调用前必须已经取得调度器 Waker、登记到等待队列并重查条件；
+    /// 线程在等待点调用该接口，协程则在 poll 中返回 Pending。
     fn block_current() -> BlockFuture;
 
     fn exit_current() -> ExitFuture;
@@ -84,11 +86,7 @@ pub fn yield_now() -> YieldFuture {
     crate_interface::call_interface!(TaskApi::yield_now)
 }
 
-/// 注意：该函数不会设置任务状态，也不会关中断。
-///
-/// 应该先关中断，再将任务状态设置为Blocking后再调用该函数。
-///
-/// 这样设计的目的是保证任务在加入等待队列前就已经设置为Blocking。
+/// 停放到下一次 Waker 唤醒。调用前必须先登记 Waker 并重查条件。
 pub fn block_current() -> BlockFuture {
     crate_interface::call_interface!(TaskApi::block_current)
 }

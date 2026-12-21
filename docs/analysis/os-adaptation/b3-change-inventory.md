@@ -13,11 +13,11 @@ applies_to:
 
 # B3：内核任务组的改动清单与依赖（O0/O1）
 
-> 差异编号沿用 [B1](b1-path-mapping.md)，接口变化见 [B2](b2-interface-changes.md)，验证见 [B4](b4-validation.md)。本文是 O0/O1 的增量清单；A1/A2/A7、B1–B4 和 O0/O1 的 [C0](../../plans/0001-scheduler-adaptation/c0-slices.md) 已于 2026-12-21 评审通过。
+> 差异编号沿用 [B1](b1-path-mapping.md)，接口变化见 [B2](b2-interface-changes.md)，验证见 [B4](b4-validation.md)。本文是 O0/O1 的增量清单；A1/A2/A7、B1–B4 和 O0/O1 的 [C0](../../plans/0001-scheduler-adaptation/c0-slices.md) 已于 2026-12-21 评审通过，O0/O1 已实施并通过 B-API 编译，记录见 [B4](b4-validation.md)。
 
 ## 缺失/需替换的代码点
 
-| 类别 | 当前缺口 | 相关差异 | 预计归属 |
+| 类别 | 实施前缺口 | 相关差异 | 预计归属 |
 |---|---|---|---|
 | 生成入口 | 无 `scripts/gen-vdso.sh`；生成只在 `vdso/build.rs` 发生，无法在 cargo 前固定输入并校验 | G-01、G-02、G-04 | O0 |
 | 生成输入 | 没有模板/调度器 SHA、helper、toolchain、`CPU_NUM/SMP` 的常量记录和失败策略；生成物写死绝对路径 | G-02、G-03 | O0 |
@@ -27,7 +27,7 @@ applies_to:
 | 上下文/Waker | 旧 `context_type`、通用 `restore_context`、无参 `poll` 仍需替换；等待队列/定时器仍按旧状态工作 | T-03、T-04、T-07 | O1 |
 | 优先级 | `priority()` 恒为 0，`TaskInner` 默认值是 1；尚无边界测试 | T-05 | O1 |
 | 栈接口 | `thread_stack` 当前取走 `StackCtx.kstack`；C4/C8 的真实交接还没落定 | T-08 | B1/O1 核对，C8 运行验证 |
-| 测试 | 生成脚本、最小内核 app 和构建入口尚未接入现有 Makefile | V-01 | O0/O1 |
+| 测试 | 实施前生成脚本、最小内核 app 和构建入口尚未接入现有 Makefile | V-01 | O0/O1 |
 
 ## 需保留/暂不删除的旧代码
 

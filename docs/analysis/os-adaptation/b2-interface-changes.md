@@ -68,4 +68,4 @@ applies_to:
 | `modules/executor/src/api.rs`、`modules/trampoline/src/init_api.rs` | 初始化顺序保持；生成物和 `Irq` vtable 注册 |
 | `vdso/build.rs`、`vdso/Cargo.toml`、`vdso_output` | 生成入口、stamp、路径和 wrapper 版本 |
 
-本表随 A1/A2/A7 和 O0/O1 的 C0 于 2026-12-21 一并评审通过；O0/O1 按 [C0](../../plans/0001-scheduler-adaptation/c0-slices.md)、[B3](b3-change-inventory.md) 和 [B4](b4-validation.md) 执行。
+本表随 A1/A2/A7 和 O0/O1 的 C0 于 2026-12-21 一并评审通过；O0/O1 已按 [C0](../../plans/0001-scheduler-adaptation/c0-slices.md)、[B3](b3-change-inventory.md) 和 [B4](b4-validation.md) 实施。编译与验证范围见 [B4](b4-validation.md)，运行部分仍等 C8。
