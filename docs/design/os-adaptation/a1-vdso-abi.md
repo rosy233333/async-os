@@ -156,7 +156,7 @@ O0 前的结论：生成物与目标接口已经不一致：合作者 `4f71a0d6`
 采用独立生成脚本 `scripts/gen-vdso.sh`（或等价的 `cargo xtask`），在 `cargo build` **之前**运行；`vdso/build.rs` 改为只校验，不再生成。脚本职责：
 
 1. 显式指定并核对调度器和模板路径、固定 SHA 及干净状态；发布时调度器 SHA 必须对应接口 tag，不默认跟随 sibling HEAD；
-2. 要求 `CPU_NUM` 与 OS 的 `SMP` 成对；async-os 的 `SMP` 和调度器的 `CPU_NUM` 都必须显式或从构建环境取得；
+2. 要求 `CPU_NUM` 与 OS 的 `SMP` 成对；显式同时给出时必须相等，未给出 `CPU_NUM` 时由 Makefile 和生成脚本取 `SMP`。直接调用 cargo 时仍必须让 Cargo 进程在编译调度器依赖前看到 `CPU_NUM`，`vdso/build.rs` 无法安全地事后补值；
 3. 核对 `../../vdso_crate_template` 的实际提交与 `build_vdso` 一致后运行；如调用外部 builder，先核对/固定其提交且确认工作区干净；按 Q-013 检查 `.so` wrapper 与宿主 API 的实际 helper 解析；
 4. 把生成 `vdso_output/libvsched2/Cargo.toml` 和 `vdso_output/vdso_wrapper/Cargo.toml` 中写死的绝对路径改成相对路径（或推动生成器支持相对路径）；
 5. 按 I-02 写入 `vdso_output/VDSO_STAMP`；

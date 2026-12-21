@@ -219,7 +219,7 @@ applies_to:
 | vsched2 C1+ 代码与文档漂移 | O0 生成出与契约不符的 wrapper | 每次生成记录 commit；对照 `interface.rs`/符号表；只引用接口 tag |
 | `vdso_output` 被 gitignore，干净检出无法解析 path 依赖 | 新环境无法构建 | O0 增加 bootstrap（A1 设计）；CI/文档固定命令 |
 | 生成仍留在 `vdso/build.rs` | Cargo 先编译 path 依赖，同一轮构建使用旧 wrapper，需要二次构建 | 生成移到独立脚本；`build.rs` 只校验；构建入口先跑脚本 |
-| `SMP` 与 `CPU_NUM` 不成对 | vsched2 编译期数组大小与 OS CPU 数不一致 | 生成脚本显式要求 `CPU_NUM`；构建入口检查 |
+| `SMP` 与 `CPU_NUM` 不成对 | vsched2 编译期数组大小与 OS CPU 数不一致 | 未提供 `CPU_NUM` 时取 `SMP`；同时提供时两者相等，否则生成/构建拒绝；Cargo 依赖编译前必须已有该值 |
 | 状态锁调用点 | 锁外访问 `state`/`set_state`/`set_action`，或嵌套获取 | A2 规定访问器不加锁、锁不可重入；OS 调用点按 vsched2 Q-076 审计 |
 | 提前唤醒 | 丢失唤醒或重复入队 | 调度器 Waker 处理 Running→Yield、Blocked→Ready；OS 等待队列只注册 Waker；S1 测试 |
 | handler 内创建子服务任务阻塞 | 任务创建路径的分配器/`sync::Mutex`/队列锁可能换出 handler | Q-012：无等待构造或移出 handler；A3 分析 |

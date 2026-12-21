@@ -40,10 +40,12 @@ esac
 [ -d "$VSCHED2_DIR" ] || die "VSCHED2_DIR does not exist: $VSCHED2_DIR"
 [ -d "$VDSO_TEMPLATE_DIR" ] || die "VDSO_TEMPLATE_DIR does not exist: $VDSO_TEMPLATE_DIR"
 
-if [ -z "${SMP:-}" ] || [ -z "${CPU_NUM:-}" ]; then
-    die "SMP and CPU_NUM must both be set (for example SMP=4 CPU_NUM=4)"
+if [ -z "${SMP:-}" ]; then
+    die "SMP must be set (for example SMP=4); CPU_NUM defaults to SMP"
 fi
-[ "$SMP" = "$CPU_NUM" ] || die "SMP ($SMP) and CPU_NUM ($CPU_NUM) must be equal"
+CPU_NUM="${CPU_NUM:-$SMP}"
+[ "$SMP" = "$CPU_NUM" ] \
+    || die "SMP ($SMP) and CPU_NUM ($CPU_NUM) must be equal when both are provided"
 [[ "$SMP" =~ ^[1-9][0-9]*$ ]] || die "SMP must be a positive integer"
 case "$VDSO_LOG" in
     0 | 1 | false | true | off | on)

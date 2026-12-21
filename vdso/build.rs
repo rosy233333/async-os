@@ -131,10 +131,13 @@ fn main() {
         &format!("{:016x}", fnv1a64(WRAPPER_LOCK)),
     );
 
-    let smp = env::var("SMP")
-        .unwrap_or_else(|_| panic!("SMP is not set; generate and build with SMP and CPU_NUM set"));
+    let smp = env::var("SMP").unwrap_or_else(|_| {
+        panic!("SMP is not set; use make (CPU_NUM defaults to SMP) or set both")
+    });
     let cpu_num = env::var("CPU_NUM").unwrap_or_else(|_| {
-        panic!("CPU_NUM is not set; generate and build with SMP and CPU_NUM set")
+        panic!(
+            "CPU_NUM is not set; direct cargo must set CPU_NUM as well as SMP (make defaults it from SMP)"
+        )
     });
     assert_eq!(smp, cpu_num, "SMP and CPU_NUM must be equal");
     expect(&stamp, "smp", &smp);

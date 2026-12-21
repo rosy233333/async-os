@@ -20,7 +20,7 @@ status: decided
 
 ## 路径与验证矩阵
 
-生成入口已由 O0 提供。按 A1 准备固定版本的检出并生成产物后，从 OS 根目录运行 `SMP=1 CPU_NUM=1 make run A=apps/coroutine_test`；换 `A=apps/thread_test`，随后两参数同时改为 4。当前只完成了生成和编译；该 B-RUN 入口沿用[原测试分析](../../analysis/os-adaptation/test-plan.md)，等 C8 后再执行。
+生成入口已由 O0 提供。按 A1 准备固定版本的检出并生成产物后，从 OS 根目录运行 `SMP=1 make run A=apps/coroutine_test`；`CPU_NUM` 可省略，由 Makefile/生成脚本取 `SMP`，显式同时传入时仍必须相等。换 `A=apps/thread_test`，随后把 `SMP` 改为 4。当前只完成了生成和编译；该 B-RUN 入口沿用[原测试分析](../../analysis/os-adaptation/test-plan.md)，等 C8 后再执行。
 
 | 编号 / 前置 | 操作 | 判据 |
 |---|---|---|

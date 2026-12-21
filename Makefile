@@ -3,7 +3,7 @@
 #     - `ARCH`: Target architecture: x86_64, riscv64, aarch64
 #     - `PLATFORM`: Target platform in the `platforms` directory
 #     - `SMP`: Number of CPUs
-#     - `CPU_NUM`: Number of CPUs compiled into vSched2 (must equal SMP)
+#     - `CPU_NUM`: Number of CPUs compiled into vSched2 (defaults to SMP; if set, must equal SMP)
 #     - `VSCHED2_DIR`: Clean checkout of the pinned scheduler commit
 #     - `VDSO_LOG`: Generate the vDSO with logging enabled (0/1, default 1)
 #     - `MODE`: Build mode: release, debug

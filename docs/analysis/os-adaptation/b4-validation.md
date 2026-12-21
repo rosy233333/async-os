@@ -54,6 +54,10 @@ SMP=4 CPU_NUM=4 make run A=apps/coroutine_test
 SMP=4 CPU_NUM=4 make run A=apps/thread_test
 ```
 
+`CPU_NUM` 可以省略；Makefile 会把它赋为 `SMP`，直接运行生成脚本时也会做同样的默认赋值。
+上面保留显式传入两者的命令。显式同时传入时，两者必须相等；直接调用 cargo 而不是
+make 时，仍需在 Cargo 编译依赖前同时提供 `SMP` 和 `CPU_NUM`。
+
 生成入口已经存在并由 Makefile 自动调用。最小内核验证入口沿用现有
 `apps/coroutine_test` → `apps/thread_test`，不另建 hello 类应用。上面列出的
 `make run` 是后续 B-RUN 命令，不能在 C8 未提供时记作通过。

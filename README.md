@@ -4,15 +4,19 @@
 [`scripts/vdso-pins.env`](scripts/vdso-pins.env) 中的 `VSCHED2_COMMIT` 且工作区干净；
 也可用 `VSCHED2_DIR=...` 指定另一个检出），然后运行：
 
-`SMP=4 CPU_NUM=4 make run`
+`SMP=4 make run`
 
-调试：`SMP=4 CPU_NUM=4 make debug`
+调试：`SMP=4 make debug`
+
+`CPU_NUM` 可省略，Makefile 会把它赋为 `SMP`；如果需要显式传入两者，仍然使用
+`SMP=4 CPU_NUM=4 make run`，但两者的值必须相等。
 
 `make` 会先运行 `scripts/gen-vdso.sh`；输入未变时脚本跳过生成。生成脚本也检查
-模板提交和 `SMP`/`CPU_NUM` 是否成对，并校验生成物与当前 pin 一致。生成器使用相邻的
+模板提交和 `SMP`/`CPU_NUM` 是否成对，并校验生成物与当前 pin 一致。直接调用生成脚本时
+也可以只设 `SMP`，脚本会把 `CPU_NUM` 赋成 `SMP`；显式同时传入时仍要求两者相等。生成器使用相邻的
 `../vdso_crate_template`，该目录也必须位于 pin 提交且工作区干净。手动重建：
 
-`SMP=4 CPU_NUM=4 scripts/gen-vdso.sh --force`
+`SMP=4 scripts/gen-vdso.sh --force`
 
 日志默认开启；可用 `VDSO_LOG=0` 生成关闭日志的 vDSO，并在相同的环境变量下构建。
 
