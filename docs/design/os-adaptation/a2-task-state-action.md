@@ -24,7 +24,7 @@ applies_to:
 
 > **必读**：先读 [coroutine-model.md](coroutine-model.md)。本项目的协程与一般协程不同（平级上下文、栈所有权转移、函数入口可 async 包装）；按一般协程假设会写错栈和上下文。
 
-> **12/20 晚核对（C2 接口）**：合作者 `06242f31` 的 `Task` 还包含 `thread_stack`、`set_return_value`、`set_irq_state`/`get_irq_state`。当前 OS 已有前两项和 `set_pid`，没有 IRQ 存取方法。A2 已覆盖 IRQ 状态的字段和 `usize` 语义，但没有审定 `thread_stack` 在 C4/C8 栈所有权下的返回对象和转移责任；当前实现取出 `StackCtx.kstack` 后 `Box::into_raw`，不能直接当作目标语义。B1/O1 需列出并核对。
+> **12/21 核对（C2/C6 接口）**：合作者 `4f71a0d6` 的 `Task` 仍包含 `thread_stack`、`set_return_value`、`set_irq_state`/`get_irq_state`。当前 OS 已有前两项和 `set_pid`，没有 IRQ 存取方法。A2 已覆盖 IRQ 状态的字段和 `usize` 语义，但没有审定 `thread_stack` 在 C4/C8 栈所有权下的返回对象和转移责任；当前实现取出 `StackCtx.kstack` 后 `Box::into_raw`，不能直接当作目标语义。C6 的 R-002 也把 K/线程栈交接留到 C8，B1/O1 需列出并核对。
 
 ## 问题/目标/非目标
 
@@ -139,7 +139,7 @@ OS 不直接调用 `set_state`/`set_action` 完成让权、阻塞或唤醒；只
 - **I-06 context_type**：K 固定 `Trap`；有 `StackCtx::Interrupt` 的任务为 `Trap`；有 `StackCtx::Thread` 的任务为 `Thread`；无 `StackCtx` 的协程为 `Coroutine`。`utrap_frame` 不参与内核 `Task` 的 `context_type`；用户任务由用户任务库实现。
 - **I-07 is_kernel**：内核线程/协程、K、idle 为 `true`；用户任务不由内核 vtable 表示，其 `is_kernel` 由用户任务库定义。不能用 `pid == 0` 或 `is_coroutine` 推断。
 - **I-08 pid**：内核任务返回所属进程 id（内核进程为 0）；K 返回被中断用户任务 U 的 pid，由 trap 入口 `set_pid`；idle 为 0。
-- **I-09 priority**：来源是 `TaskInner.sched_status.priority`；按 vsched2 约定 `0` 最高、`LOWEST_PRIORITY` 最低，返回前 clamp 到 `[HIGHEST_PRIORITY, LOWEST_PRIORITY]`。K/idle 不参与就绪队列，返回 `LOWEST_PRIORITY`。用户可见的调度策略到该值的映射不在 A2 范围。
+- **I-09 priority**：来源是 `TaskInner.sched_status.priority`；按 vsched2 约定 `0` 最高、`LOWEST_PRIORITY` 最低。返回值超出范围时，低于 `HIGHEST_PRIORITY` 就按 `HIGHEST_PRIORITY` 处理，高于 `LOWEST_PRIORITY` 就按 `LOWEST_PRIORITY` 处理。K/idle 不参与就绪队列，返回 `LOWEST_PRIORITY`。用户可见的调度策略到该值的映射不在 A2 范围。
 - **I-10 wake data**：`set_wake_data(u64)` 做单次原子写（Release）；OS 侧提供 `get_wake_data()`（Acquire），不通过 `Task` trait 暴露 getter；只有目标地址空间的接收方可以写。
 - **I-11 恢复**：`restore_thread_context` 只恢复同特权级线程；`restore_trap_context` 按保存的 `sstatus.SPP` 选择 `preempt_return`（SPP=1，内核）或 `user_return`（SPP=0，用户）；两者都不切换地址空间、不设置当前栈。
 - **I-13 退出**：`dealloc` 只在任务按状态机到达 `Exited` 后调用；K 不复用 `dealloc`（per-CPU 槽保留），idle 不退出。
@@ -227,7 +227,7 @@ Q-011 的结论（vsched2 D-007/Q-077，`244a29c`）：
 | `state`/`set_state` | 加锁，返回旧状态 | 作为调度器原语；调用方必须持 `state_lock`；访问器自身不加锁；OS 代码不调用 | 状态由调度器设置；状态锁是唯一同步点 |
 | `set_action` | 无 | 作为调度器原语；OS 代码不调用；默认 `JustBlock` | action 由调度器 API 设置 |
 | `state_lock_acquire/release` | 无（只有 `state_lock_manual`） | 返回/释放 token；独立不可重入锁；`state`/`set_state`/`set_action` 自身不加锁 | 调度器在锁内完成“检查通知 + 入队”；访问器不做同步 |
-| `priority` | 恒 `0` | 从 `sched_status.priority` clamp 到 `[HIGHEST, LOWEST]` | 目标按优先级选择；OS 已有调度状态 |
+| `priority` | 恒 `0` | 使用 `sched_status.priority`；高于 `LOWEST` 时按 `LOWEST` 处理，低于 `HIGHEST` 时按 `HIGHEST` 处理 | 目标按优先级选择；OS 已有调度状态 |
 | `is_coroutine` | `!have_stack_ctx()` | 删除，改用 `context_type` | `bool` 无法表达 trap |
 | `restore_context` | 通用恢复 | 拆为 `restore_thread_context`/`restore_trap_context` | 避免按 TCB 类型猜是否 `sret` |
 | `poll` | 无 `cx`，内部造 waker | `poll(&self, cx)` 使用传入 `cx` | 调度器负责 waker；OS 不重复构造 |
@@ -243,6 +243,13 @@ Q-011 的结论（vsched2 D-007/Q-077，`244a29c`）：
 | K 完成发布 | 无 | 子服务任务调用 `complete_trap(task, is_shadow)` | OS 不直接置 K 状态；A3 |
 | K 的上下文 | `utrap_frame` 或通用上下文 | `StackCtx(CtxType::Interrupt)` | 与 `restore_trap_context`/`TrapInfo::from_task` 一致，避免 K 特判 |
 | 用户任务 | 内核 `TaskInner` + `utrap_frame` | 用户任务库/用户 vtable | 目标用户任务不在内核定义（A5） |
+
+### Q-005 优先级核对（12/21，待确认）
+
+- 当前代码：`TaskInner` 的 `SchedStatus` 默认 `SCHED_FIFO/1`（`modules/taskctx/src/task.rs:248-251`、`:289-292`）；`sched_setparam` 对 `SCHED_OTHER`/`BATCH`/`IDLE` 只接受 0，对 `FIFO`/`RR` 接受 1–99（`modules/syscall/src/syscall_task/imp/schedule.rs:169-188`）。vsched2 的优先级是 `0` 最高、`15` 最低（`build.rs:20-22`）。
+- A2 的内核 `Task` 只覆盖内核任务。建议直接返回 `sched_status.priority`，并把返回值限制在 0–15 之间：小于 0 取 0（当前字段是无符号整数，不会发生），大于 15 取 15；不在内核 vtable 做 POSIX 方向反转。这样默认内核任务从旧实现的 `0` 变为 `1`，handler 仍按 A3 取 `0`，K/idle 取最低；需确认这是预期顺序。
+- 因此，如果内核任务的 `sched_status.priority` 可能取到 16–99，它们都会按 15（最低优先级）处理。A2/O1 要先确认内核任务是否只使用 0–15；如果内核任务也会收到 POSIX 的 1–99，就不能直接使用这个范围。
+- 用户任务不在内核 vtable，用户可见的 POSIX 策略到 vsched2 的转换属于 A5：`SCHED_OTHER/BATCH/IDLE` 的 0 应映射到最低，`FIFO/RR` 的更大数值应映射到更小数值（例如 1 最低、99 最高）。不能把内核任务的直接映射复制到用户任务。
 
 ## OS 内部改动（供 B1 使用，不是实施步骤）
 
@@ -270,7 +277,7 @@ Q-011 的结论（vsched2 D-007/Q-077，`244a29c`）：
 | 上下文类型 | 内核线程/协程/trap、K、idle | `Thread`/`Coroutine`/`Trap`；`utrap_frame` 不参与 |
 | K 上下文 | K 保存/恢复 | 使用 `StackCtx(CtxType::Interrupt)`；`TrapInfo::from_task` 可读 |
 | 用户任务边界 | 内核 vtable 调用点 | 不接收用户任务；用户任务在 A5 |
-| priority | 不同 `sched_status.priority`、越界值 | clamp 到 `[HIGHEST, LOWEST]`；K/idle 为最低 |
+| priority | 不同的 `sched_status.priority`，包括超出 0–15 的值 | 高于 15 时按 15 处理，低于 0 时按 0 处理；K/idle 为最低 |
 | wake data | 接收方写 `u64`，任务读取 | 单次原子写可见；无撕裂 |
 | K 状态 | `Blocked → Ready → Running` | K 不入就绪队列，重复完成不重复恢复 |
 | 等待队列 waker | 协程等待队列 notify | 调用调度器 Waker；不设置状态 |

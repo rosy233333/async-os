@@ -18,6 +18,8 @@ applies_to:
 
 > **必读**：先读 [coroutine-model.md](coroutine-model.md)。本项目的协程与一般协程不同（平级上下文、栈所有权转移、函数入口可 async 包装）；按一般协程假设会写错栈和上下文。
 
+> **12/21 C6 核对**：合作者 `4f71a0d6` 已提供 C6 的 `register_shadow_task`、`current_shadow_task`、`TrapItem { trap_info, task, is_shadow }`、内核私有 K 槽和 `run_shadow_task` 路径，代码见 [C6 记录](https://github.com/lou-xia/vsched2/blob/4f71a0d67b376ff8803f875f16a9b29de98b5f22/doc/plans/0003-scheduler-refactor/c6-shadow-task.md)。普通 trap 仍被 C6 门禁拒绝，C7 handler/`complete_trap` 和 C8 选择循环未实现；C6 的栈交接问题 R-002 暂缓到 C8，R-006 也明确不能把 K 局部验证当作 trap 可运行。C6 的 39 项主机测试不覆盖真实硬件保存/恢复。A3 仍为 draft，Q-012 仍未关闭。
+
 ## 问题/目标/非目标
 
 **问题**：当前 OS 把所有 trap 都保存到 `current_task` 的 `StackCtx(CtxType::Interrupt)`，再统一 `raw_trap_entry(1/0, 0)`；没有 per-CPU K，也没有“用户态发生的内核态 trap”和“内核态 trap”的区分。`TrapInfo::handle` 用 `block_on` 阻塞 handler，`new_handler` 在运行期动态创建 handler。目标要求用户 trap 保存到 K、handler 每 CPU 一个且不阻塞、跨 vspace/耗时 trap 交给子服务任务。

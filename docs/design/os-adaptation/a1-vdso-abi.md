@@ -13,7 +13,7 @@ applies_to:
 
 > 目标设计，不是现状。`Task`/`Context`/`TrapInfo`/`Irq` 的签名以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 为准；本文只决定 OS 侧如何生成、初始化、校验和映射。设计基线为 vsched2 `merge-18`/`5e50625`；接口补充至 `bd6acc9`（task-model/栈状态）。Q-006 已关闭：采用独立生成脚本，在 `cargo build` 之前生成，`vdso/build.rs` 只校验。
 >
-> **12/20 晚核对**：合作者 `06242f31` 已包含 C1–C5 的实现候选（C5 部分待审核）；模板 PR #16 已合入 `dca791d9`，用户已将本地模板工作区更新到该提交。`vdso/build.rs` 仍生成，`scripts/gen-vdso.sh` 尚未实现，`vdso_output` 尚未按新接口重新生成。helper 策略已由用户选定并转达合作者，但合作者尚未推送 helper 变更；见 Q-013、Q-014。
+> **12/21 核对**：合作者 `4f71a0d6` 已包含 C1–C6 的实现候选（C6 为局部实现与验证）；模板 PR #16 已合入 `dca791d9`，本地模板工作区已更新到该提交，vsched2 的两处 helper 声明和锁文件也已同步到该提交。`vdso/build.rs` 仍生成，`scripts/gen-vdso.sh` 尚未实现，`vdso_output` 尚未按新接口重新生成。helper 配套在清单层面已对齐，实际生成核对仍待 O0；见 Q-013、Q-014。
 
 ## 问题/目标/非目标
 
@@ -54,7 +54,7 @@ applies_to:
 | `modules/executor/src/loader.rs:105-107` | 用户进程的 auxv 写入 `AT_SYSINFO_EHDR = vdso_base`，可作为用户侧取得 vDSO 基址的来源 |
 | `modules/executor/src/executor.rs:453` | 内核在进程创建时调用 `process_init`，传入地址空间 |
 
-结论：生成物与目标接口已经不一致：合作者 `06242f31` 已有 `set_action`/`state_lock_*`/`poll(cx)`/`context_type` 等目标接口，本地 `vdso_output` 仍是旧 wrapper。O0 现在可以按批准的 B-API 固定 SHA 生成，但还不是 S0；`Context`/`TrapInfo`/K/idle 的入口还会被 C6–C9 改变，因此 O0 会在这些接口上重复执行，不能一次生成后长期沿用。
+结论：生成物与目标接口已经不一致：合作者 `4f71a0d6` 已有 `set_action`/`state_lock_*`/`poll(cx)`/`context_type`，以及 C6 的 K 登记/查询接口，本地 `vdso_output` 仍是旧 wrapper。O0 现在可以按批准的 B-API 固定 SHA 生成，但还不是 S0；`Context`/`TrapInfo`/handler/idle 的入口仍会被 C7–C9 改变，因此 O0 会在这些接口上重复执行，不能一次生成后长期沿用。
 
 ## 模型
 
@@ -96,19 +96,19 @@ applies_to:
 
 ## 模板配套与待决项
 
-12/20 核对：[模板 PR #16](https://github.com/rosy233333/vdso_crate_template/pull/16) 已合入 `dca791d9`，本地模板工作区现已更新到该提交，`vdso/Cargo.toml:26` 通过本地 path 依赖 `build_vdso`。合作者 `06242f31` 的 `Cargo.toml`/`Cargo.lock` 仍声明 helper `5ed6e9c`，async-os 根 `Cargo.lock` 也解析到 `5ed6e9c`。PR #16 只在生成 `.so` 的 `vdso_output/vdso_wrapper` 中生成 source patch，指向相邻模板的 helper；生成的宿主 API crate `vdso_output/libvsched2` 仍按 vsched2 的 Git rev 解析。因此在合作者更新前仍可能出现 `.so` 使用 `dca791d9` helper、宿主侧使用 `5ed6e9c` 的双版本。模板 README 也把该 source patch 标为开发配置，发布前应改为明确的配套依赖策略。
+12/21 核对：[模板 PR #16](https://github.com/rosy233333/vdso_crate_template/pull/16) 已合入 `dca791d9`，本地模板工作区已更新到该提交，`vdso/Cargo.toml:26` 通过本地 path 依赖 `build_vdso`。合作者 `4f71a0d6` 的两处 helper 声明和 `Cargo.lock` 已固定到 `dca791d9`；async-os 当前根 `Cargo.lock` 仍保留旧的 `5ed6e9c`，要等 O0 重新生成和构建。PR #16 在生成 `.so` 的 `vdso_output/vdso_wrapper` 中生成 source patch，指向相邻模板的 helper；宿主 API crate `vdso_output/libvsched2` 则按 vsched2 的新 Git rev 解析。清单层面两个来源已一致；实际生成物仍须按 Q-013 核对。
 
 | 问题 | 评审要决定什么 | 关闭证据 |
 |---|---|---|
 | Q-013 | 固定同一模板提交并由生成 wrapper 的 source patch 选取相邻 `vdso_helper`，还是由上游同步 Git rev？同时确定配套 nightly 与生成器入口。 | 分别核对直接构建与生成 wrapper 的 Cargo 根、锁文件、`cargo metadata` 中实际解析的 helper 包 ID/路径及其 Git SHA。确认 patch 生效范围、相邻目录存在且无旧 ABI 混入；不一致先停止。 |
 | Q-014 | 核对 logger 安装、自动初始化、主次核顺序、回调与字节缓冲在当前地址空间的可访问性；未具备用户侧回调时明确禁用或推迟方案。 | 给出内核启动调用点、每映射初始化次数和失败处理；按 A7 验证开关、首次输出及次核。用户映射未测则单列，不外推。 |
 
-**Q-013 策略（用户 12/20 选定）**：支持的生成入口为 `scripts/gen-vdso.sh`（其内部调用 `build_vdso` 的工具属于 O0 实现，不要求采用独立的 `../vdso_builder`；如采用外部 builder，必须固定其提交且不得使用带未提交改动的工作区）；模板和生成工具链按 `dca791d9`、`nightly-2026-05-26` 固定。helper 采用上游同步策略：
+**Q-013 策略（用户 12/20 选定，12/21 已落地）**：支持的生成入口为 `scripts/gen-vdso.sh`（其内部调用 `build_vdso` 的工具属于 O0 实现，不要求采用独立的 `../vdso_builder`；如采用外部 builder，必须固定其提交且不得使用带未提交改动的工作区）；模板和生成工具链按 `dca791d9`、`nightly-2026-05-26` 固定。helper 采用上游同步策略：
 
 - 由合作者在 vsched2 的 `Cargo.toml` 两处 `vdso_helper` 将 rev 固定到模板提交 `dca791d9`，async-os 只校验实际解析结果。这样 `.so` 与宿主 API 使用同一套 helper，vsched2 的改动仅为依赖版本。
 - 备选（不采用）：不改 vsched2，在 async-os 根 `Cargo.toml` 增加针对该 Git URL 的 `vdso_helper` source patch。该补丁依赖本地模板目录，只适合当前 OS 构建布局。
 
-**待办**：用户已向合作者转达该策略，截至 12/20 晚合作者尚无新提交。合作者提交包含该依赖变更的 vsched2 提交后，记录其 SHA，分别核对 `.so` 的 `vdso_output/vdso_wrapper` 和宿主 `vdso_output/libvsched2` 两个 Cargo 根实际解析的 helper。在该证据取得前，不能把 source patch 当作“helper 已配套完成”，O0 的 T01 不得通过。
+**待办**：合作者已在 `4f71a0d6` 中把两处 helper 声明和锁文件同步到 `dca791d9`。O0 生成后，分别核对 `.so` 的 `vdso_output/vdso_wrapper` 和宿主 `vdso_output/libvsched2` 两个 Cargo 根实际解析的 helper；在此之前，不能把清单一致当作 O0 验证完成。
 
 **Q-014 内核范围已明确**：`axlog::init()` 在主核启动早期完成；`runtime::rust_main` 随后调用 `executor::init()`，其中 `vdso::init()` → `load_and_init(0)` → 生成的 `init_vdso_vtable` 自动安装日志回调。次核只走 `executor::init_secondary`/`init_vsched2_secondary`，不重复初始化 vtable 或日志。内核副本的 callback 与 vDSO 在同一内核地址空间，回调参数只在调用期间有效；1024 B 栈缓冲、等级快照和截断限制已接受。每份私有数据必须只初始化一次，用户映射禁止使用内核 callback，相关映射与初始化路径留给 A5。因此 Q-014 的内核/O0 路径已定，用户侧仍待 A5；A7 只验收内核开关、首次输出和次核行为，不把用户映射记为已通过。
 
@@ -192,7 +192,7 @@ gen-vdso.sh (pin + CPU_NUM/SMP)
 |---|---|---|
 | 单轮生效 | 生成后只跑一次 cargo，使用的就是新 wrapper/.so | 删除 `vdso_output`，运行 `scripts/gen-vdso.sh`，再跑一次 `make`；确认 `libvsched2`/`vdso` 被重新编译、vtable 参数与 `interface.rs` 一致 |
 | 生成可重复 | 从 pin 的 commit 可重复生成 | 重复运行脚本，stamp/符号表不变 |
-| 符号/vtable 与当前 pin 对齐（O0） | 生成物和 `c0` 当前固定接口逐项一致；C5 仍有 `new_handler`/`into_user_context`，C6–C9 新增的 `register_*`/`complete_trap` 等可能尚未出现，按实际 pin 记录，不能按终版清单误判 | 对照固定提交的 `src/interface.rs`、`vdso_version.map`、`api.rs` 的参数个数 |
+| 符号/vtable 与当前 pin 对齐（O0） | 生成物和当前固定接口逐项一致；C6 pin 仍有 `new_handler`/`into_user_context`，C7–C9 新增的 `register_trap_handler`/`complete_trap` 等尚未出现，按实际 pin 记录，不能按终版清单误判 | 对照固定提交的 `src/interface.rs`、`vdso_version.map`、`api.rs` 的参数个数 |
 | 符号/vtable 终版移除 | C10 终版不再有 `is_coroutine`/`restore_context`/`match_set_state`/`new_handler`/`into_user_context`；有 `Irq`/`raw_uschedule`/`register_*`/`current_shadow_task`/`complete_trap`/`current_task_waker`/`park_current` | C7/C8 接入后的对应同步点再检查，不能用未到的终版要求阻塞当前 B-API |
 | 无脚本构建 | 避免静默使用旧产物 | 删除/改 stamp 后直接 `cargo build -p trampoline`，build.rs 必须失败并提示运行生成脚本 |
 | 内核初始化 | 所有内核 vtable 非空，启动到第一个任务 | `SMP=1 CPU_NUM=1 make run A=apps/coroutine_test` |
@@ -203,14 +203,14 @@ gen-vdso.sh (pin + CPU_NUM/SMP)
 
 ## 未决/风险
 
-1. **vsched2 代码与接口基线**：合作者 `06242f31` 已包含 C1–C5 的实现候选，但尚无接口 tag；本地 `vdso_output` 仍是旧产物。O0 可按批准的 B-API 固定 SHA 开始，正式 S0 仍需 tag；C6–C9 改变 `Context`/`TrapInfo`/K/idle 入口时再生成一次。
+1. **vsched2 代码与接口基线**：合作者 `4f71a0d6` 已包含 C1–C6 的实现候选，但尚无接口 tag；本地 `vdso_output` 仍是旧产物。O0 可按批准的 B-API 固定 SHA 开始，正式 S0 仍需 tag；C7–C9 改变 `Context`/`TrapInfo`/handler/idle 入口时再生成一次。
 2. **生成器写绝对路径**：`libvsched2/Cargo.toml` 当前是 `/home/rosy/桌面/vsched2`；脚本要修正，或推动生成器输出相对路径。
 3. **`vdso_output` 被忽略**：干净检出无法解析 path 依赖；生成脚本必须成为构建前置，不能假设目录存在。若构建入口绕过脚本，build.rs 的校验必须失败而不是使用旧产物。
 4. **工具链固定**：OS 的 `rust-toolchain.toml`、生成的 `.so` 和生成工具统一使用 `nightly-2026-05-26`；合作者独立测试记录的 `nightly-2025-12-12` 不是 OS 产物的工具链基线。工具链升级要单独验证。
 5. **用户运行时位置**：`vdso/src/vsched2.rs` 是内核 crate 里的空文件，不能作为用户初始化实现；A5 要决定用户运行时 crate 和首次进入用户态的引导方式。
 6. **VVAR 容量**：接收队列按 pid 索引，`PROCESS_NUM=256`、容量 16 时约 70–100 KiB；A6 要用实际 `VvarData` 验证映射上限。
 7. **build.rs 仍生成**：如果保留 `vdso/build.rs` 的生成逻辑，脚本和 build.rs 会竞争，仍可能出现一轮旧一轮新；O0 必须把 build.rs 改为只校验。
-8. **helper 双版本**：helper 策略已定为由 vsched2 同步 rev；合作者 `06242f31` 当前仍声明 `5ed6e9c`，而 `.so` 构建根的 source patch 会选择本地模板 helper。在合作者提交该依赖变更并以 `cargo metadata` 核对两个 Cargo 根前，O0 不能宣称 helper 配套完成。
+8. **helper 双版本**：`4f71a0d6` 已把两处声明和锁文件同步到 `dca791d9`；async-os 当前生成的宿主产物仍可能来自旧的 `5ed6e9c`。O0 重新生成并以 `cargo metadata` 核对两个 Cargo 根前，不能宣称 helper 配套验证完成。
 9. **日志初始化范围**：内核路径已按启动顺序设计；用户映射的 vtable/回调初始化属于 A5，本轮不验收，也不能把内核 callback 复制到用户地址空间。
 
 ## 相关文档

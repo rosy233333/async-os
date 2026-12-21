@@ -41,10 +41,10 @@ applies_to:
 |---|---|---|
 | async-os 基线 | `vdso-test@05ae375` | 本轮修改前的规划快照；代码基线为 `c8653c3`，旧分析保留其原基线 |
 | vsched2 设计基线 | `merge-18` / `5e50625`；接口补充至 `bd6acc9` / tag `context-and-stack-model`（Q-072–Q-078 + 任务上下文/栈状态模型；Q-076 仍 open，OS 调用点需审计） | `os-contract.md` 与 `design/` 的结论以这些 commit 为准 |
-| vsched2 实现候选 | [06242f31](https://github.com/lou-xia/vsched2/commit/06242f31efaeef532b94e60eb11f57eabcdcbbf0) | C1–C5 已提交，C5 部分待审核。可对照接口，不证明 OS 可运行；见[三类基线](sync-protocol.md#三类基线) |
-| vsched2 B-API 审批 | 固定 `06242f31` 或后续 C6 的明确 SHA | 用户 2026-12-20 批准；只用于接口适配，不等同 S0 通过 |
+| vsched2 实现候选 | [4f71a0d6](https://github.com/lou-xia/vsched2/commit/4f71a0d67b376ff8803f875f16a9b29de98b5f22) | C1–C6 已提交，C6 为局部实现与验证；普通 trap 仍待 C7/C8，C6 栈交接 R-002 暂缓。不证明 OS 可运行；见[三类基线](sync-protocol.md#三类基线) |
+| vsched2 B-API 审批 | 当前固定 `4f71a0d6`；后续 C7/C8 使用明确 SHA | 用户 2026-12-20 批准固定 SHA 可用于接口适配；不等同 S0 通过 |
 | 本地 vsched2 镜像 | `rosy233333/vsched2@99cb356` | 含下一轮影子任务迁移等设计；不属 0003，不作为本轮实现基线，见[参考源与引用](#参考源与引用) |
-| vDSO 模板 | [dca791d9](https://github.com/rosy233333/vdso_crate_template/pull/16) | 本地模板工作区已更新到该提交；helper 统一策略采用 vsched2 同步 rev，用户已转达合作者，等待提交 |
+| vDSO 模板 | [dca791d9](https://github.com/rosy233333/vdso_crate_template/pull/16) | 本地模板工作区已更新到该提交；vsched2 `4f71a0d6` 的两处 helper 声明和锁文件也已同步到该提交；实际生成验证仍待 O0 |
 | 接口契约版本 | 未冻结 | 每个 C 切片合入后打接口 tag；OS 只引用 tag/commit，不跟 `main` 浮动 |
 | 架构 | riscv64 | x86_64 本轮不评估 |
 | 用户态中断 | `privilege == 1` 未实现 | 不设计、不测试 |
@@ -158,7 +158,7 @@ applies_to:
 
 | 候选 | 覆盖 | 前置 |
 |---|---|---|
-| O0 重新生成 vDSO 绑定 | A1 | vsched2 C1/C2 固定 commit；本轮 B-API 可用 `06242f31` 或 C6 的明确 SHA，正式 S0 仍需接口 tag |
+| O0 重新生成 vDSO 绑定 | A1 | vsched2 固定 commit；本轮 B-API 用 `4f71a0d6`，正式 S0 仍需接口 tag |
 | O1 Task/状态/action/IRQ | A2 | O0 |
 | O2 trap 入口与 per-CPU K | A3 | O0、O1 |
 | O3 handler/子服务任务 | A3 | O2 |
@@ -232,7 +232,7 @@ applies_to:
 - **开工决定（2026-12-20）**：用户批准固定 SHA 作为 B-API、按实施组放行 A/B/C；本周不验收用户来源 trap，最小用户入口由用户负责。K 未完成时本核不运行用户任务作为已知限制，下一轮才讨论影子任务迁移。
 - Q-001、Q-002、Q-008、Q-010 已由 vsched2 `884115f`–`bd6acc9` 的 Q-072/Q-075/Q-078/Q-074/Q-073 关闭；Q-004、Q-006、Q-011 已关闭。A1–A4、A7 保持 `draft` 等待按组评审。
 - 仍需收敛的有 Q-003（用户 bootstrap）、Q-005（priority 映射）、Q-009（旧测试二进制）、Q-012（handler 内子服务任务构造阻塞），见 [问题台账](../../questions.md)。Q-004（状态锁）与 Q-011（等待队列/Waker）已关闭。
-- Q-013 已决定：模板为 `dca791d9`、工具链为 `nightly-2026-05-26`、入口为 `scripts/gen-vdso.sh`，`.so` 与宿主 API 的 `vdso_helper` 由合作者在 vsched2 同步到同一提交；用户已转达，等待提交。取得新 SHA 并核对两个 Cargo 根之前，O0 的 T01 不能通过。Q-014 的内核日志路径已核对，用户映射留给 A5（见 [A1](../../design/os-adaptation/a1-vdso-abi.md#模板配套与待决项)）。O0 可在本组 A/B/C 输入评审后使用批准的固定 B-API SHA 开始接口适配，但不得记作 S0 通过；正式同步点仍要求接口 tag。
+- Q-013 已决定并由合作者落地：模板为 `dca791d9`、工具链为 `nightly-2026-05-26`、入口为 `scripts/gen-vdso.sh`；vsched2 `4f71a0d6` 的两处 `vdso_helper` 声明和锁文件已同步到 `dca791d9`。仍需在 O0 生成后核对 `.so` 与宿主两个 Cargo 根，不能把清单一致直接当作 T01 通过。Q-014 的内核日志路径已核对，用户映射留给 A5（见 [A1](../../design/os-adaptation/a1-vdso-abi.md#模板配套与待决项)）。O0 可在本组 A/B/C 输入评审后使用批准的 B-API 固定 SHA 开始接口适配，但不得记作 S0 通过；正式同步点仍要求接口 tag。
 - 现有分析文档（`current-state.md`/`required-changes.md`/`test-plan.md`）是初步材料，基线早于 vsched2 C0；与契约冲突处（如 `trap_entry` 参数、idle 入口）以 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 A 设计为准，B 阶段会重新产出。
 - 本计划保持 `draft`，不写 C 实现步骤；按实施组生成并评审 O 切片后，再转为 `active`。
 

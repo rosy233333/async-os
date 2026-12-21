@@ -4,7 +4,7 @@ status: active
 
 # 跨仓协作协议（async-os 侧）
 
-> 本文件是 async-os 会话执行协作规则时的本地副本。完整规则和唯一权威版本在合作者的 [sync-protocol](https://github.com/lou-xia/vsched2/blob/06242f31efaeef532b94e60eb11f57eabcdcbbf0/doc/plans/0003-scheduler-refactor/sync-protocol.md) 和 [OS 契约](https://github.com/lou-xia/vsched2/blob/06242f31efaeef532b94e60eb11f57eabcdcbbf0/doc/analysis/scheduler-refactor/os-contract.md)；本仓的相对链接只作对应固定版本的离线镜像。两份协议冲突时，以合作者版本为准，并在下一个同步点修正本文件。
+> 本文件是 async-os 会话执行协作规则时的本地副本。完整规则和唯一权威版本在合作者的 [sync-protocol](https://github.com/lou-xia/vsched2/blob/4f71a0d67b376ff8803f875f16a9b29de98b5f22/doc/plans/0003-scheduler-refactor/sync-protocol.md) 和 [OS 契约](https://github.com/lou-xia/vsched2/blob/4f71a0d67b376ff8803f875f16a9b29de98b5f22/doc/analysis/scheduler-refactor/os-contract.md)；本仓的相对链接只作对应固定版本的离线镜像。两份协议冲突时，以合作者版本为准，并在下一个同步点修正本文件。
 
 ## 1. 角色
 
@@ -22,13 +22,14 @@ status: active
 
 | 项 | 当前值 |
 |---|---|
-| async-os 文档 HEAD | `05ae375`（本轮修改前） |
+| async-os 文档 HEAD | `94d7d9a`（D1 核对提交） |
 | async-os 代码基线 | `c8653c3` |
 | vsched2 设计基线 | `5e50625`；接口补充至 `bd6acc9` / tag `context-and-stack-model` |
-| vsched2 实现候选 | `06242f31`（C1–C5；C5 部分待审核） |
+| vsched2 实现候选 | `4f71a0d6`（C1–C6；C6 局部验证，普通 trap 与栈路径待 C7/C8） |
 | 本地 vsched2 镜像 | `99cb356`（含下一轮影子任务迁移设计；不属 0003，不作实现基线） |
+| vDSO 模板/helper | `dca791d9`；vsched2 `4f71a0d6` 两处 helper 声明与锁文件已同步 |
 | 接口 tag | 未冻结（`sched-api-v0` 待 C1/C2 后创建） |
-| B-API 审批 | 固定 SHA 可作接口适配依据（用户 2026-12-20 批准）；不等同 S0 通过 |
+| B-API 审批 | 固定 SHA 可作接口适配依据（用户 2026-12-20 批准）；当前固定 `4f71a0d6`，不等同 S0 通过 |
 | OS 计划状态 | 阶段 A 设计收束；按实施组放行 A/B/C（见 [0001](README.md#实施组放行)） |
 
 规则：
@@ -45,7 +46,7 @@ status: active
 
 | 基线 | 候选 | 使用条件与证据 |
 |---|---|---|
-| B-API 接口适配 | C5 或已推送、核对后的 C6；本轮可用 `06242f31` 或后续 C6 的明确 SHA | 按固定提交核对导出、生成与编译差异；不保证能启动，不用未推送代码作依据。用户 2026-12-20 批准固定 SHA 可用于接口适配，不构成 S0 通过。 |
+| B-API 接口适配 | C5 或已推送、核对后的 C6；本轮当前固定 `4f71a0d6` | 按固定提交核对导出、生成与编译差异；不保证能启动，不用未推送代码作依据。用户 2026-12-20 批准固定 SHA 可用于接口适配，不构成 S0 通过。 |
 | B-RUN 基础运行 | C8 或更早的可运行提交 | 实测初始化、首任务，再分别记录 yield、线程、阻塞唤醒、时钟 trap；不能由切片名推断支持范围。 |
 | B-FULL 完整联调 | C9/C10 配套版本 | 有真实 idle、主次核初始化及清理路径后跑全套内核回归；发布第一版不等于通过。 |
 
