@@ -135,8 +135,9 @@ OS 不直接调用 `set_state`/`set_action` 完成让权、阻塞或唤醒；只
 
 - **I-01 调度器四态**：调度器只看到 `Ready/Running/Blocked/Exited`；OS 内部可暂时保留 `Runable`/`Blocking`/`Waked`，但不得把 `Blocking`/`Waked` 传给调度器；`Task::state` 遇到它们 panic。
 - **I-02 action 与状态同锁**：`state` 与 `action` 由同一临界区保护；任何“读状态再改状态/action”的复合操作必须持有 `state_lock`。
-- **I-03 状态锁**：`state_lock_acquire` 返回一个 `*const ()` token，`state_lock_release` 用同一 token 释放；同一任务不允许嵌套获取；持锁期间本核中断关闭。
+- **I-03 状态锁**：`state_lock_acquire` 返回一个 `*const ()` token，`state_lock_release` 用同一 token 释放；同一任务不允许嵌套获取；持锁期间本核中断关闭。OS 内部用“持有者 CPU token”（0 表示空闲）识别持有者：其它 CPU 持有时当前核自旋等待，当前 CPU 再次获取时才按嵌套 panic。
 - **I-04 状态锁是唯一同步点**：`state()`/`set_state()`/`set_action()` 自身不获取、不释放锁；调用方必须持有 `state_lock`；锁不可重入，临界区覆盖完整读改写以及需要与队列/通知原子衔接的操作。OS 实现独立不可重入锁 + 无锁访问器；OS 调用点要按 vsched2 Q-076 审计。
+- **实现选择**：不采用“多个 CPU 各自置位”的无锁位图作为互斥条件；那样会允许同时置多个位，破坏互斥。正确做法必须把锁字从 0 原子地变为当前 CPU 的位或 token，这与持有者 CPU token 等价，且不受固定位数限制。
 - **I-05 OS 不设置普通任务的状态/action**：OS 的让权、阻塞、唤醒、定时路径不直接调用 `Task::set_state`/`set_action`；状态/action 由调度器循环/API 设置。OS 只提供原语和调度器 waker 的调用点。K 的完成发布通过 `complete_trap`，见 A3。
 - **I-06 context_type**：K 固定 `Trap`；有 `StackCtx::Interrupt` 的任务为 `Trap`；有 `StackCtx::Thread` 的任务为 `Thread`；无 `StackCtx` 的协程为 `Coroutine`。`utrap_frame` 不参与内核 `Task` 的 `context_type`；用户任务由用户任务库实现。
 - **I-07 is_kernel**：内核线程/协程、K、idle 为 `true`；用户任务不由内核 vtable 表示，其 `is_kernel` 由用户任务库定义。不能用 `pid == 0` 或 `is_coroutine` 推断。
@@ -275,6 +276,7 @@ Q-011 的结论（vsched2 D-007/Q-077，`244a29c`）：
 | 调度器四态 | `Task::state` 对内核任务 | 只返回 `Ready/Running/Blocked/Exited`；`Blocking/Waked` 触发 panic |
 | OS 不设状态 | 等待/定时/让权/唤醒路径 | 不出现 `set_state`/`set_action`/`push_task` 的 OS 调用；状态由调度器设置 |
 | 状态锁内读写 | `state_lock_acquire` 后调用 `state()`/`set_state()`/`set_action()` | 不死锁、不加锁；锁外访问视为 bug；同任务嵌套 acquire 明确 panic |
+| 跨核状态锁竞争 | 一个 CPU 持有状态锁时，另一个 CPU 获取同一任务 | 后者自旋等待，持有者释放后成功取得；不能把跨核同步误判为嵌套 |
 | 提前唤醒 | 任务 `Running` 时调度器 waker 唤醒 | 调度器置 `Yield`；OS 不重复入队 |
 | 阻塞唤醒 | 任务 `Blocked` 时调度器 waker 唤醒 | 调度器置 `Ready` 并入队一次 |
 | 上下文类型 | 内核线程/协程/trap、K、idle | `Thread`/`Coroutine`/`Trap`；`utrap_frame` 不参与 |

@@ -2,7 +2,10 @@
 use crate::TaskStack;
 use crate::{stat::TimeStat, Scheduler, TrapFrame};
 use alloc::{boxed::Box, collections::vec_deque::VecDeque, string::String, sync::Arc};
-use axhal::arch::{disable_irqs, enable_irqs};
+use axhal::{
+    arch::{disable_irqs, enable_irqs},
+    cpu::this_cpu_id,
+};
 use kernel_guard::{BaseGuard, IrqSave, NoPreemptIrqSave};
 use log::warn;
 // #[cfg(feature = "preempt")]
@@ -21,42 +24,57 @@ use spinlock::SpinNoIrq;
 
 /// 任务状态锁的不可重入实现。
 ///
-/// 状态和 action 只在调度器给定的短临界区内访问。锁通过关中断和独立
-/// 的原子标志实现，因此调度器可以在持锁时关闭中断，而不会把 OS 的
-/// `SpinNoIrq` 类型暴露给共享代码。
+/// 状态和 action 只在调度器给定的短临界区内访问。锁通过关中断和一个
+/// 保存持有者 CPU token 的原子字实现，因此调度器可以在持锁时关闭中断，
+/// 而不会把 OS 的 `SpinNoIrq` 类型暴露给共享代码。跨核等待自旋；同一
+/// CPU 再次获取同一个任务锁视为嵌套并用 panic 报错。
 #[derive(Debug)]
 pub(crate) struct TaskStateLock {
-    locked: AtomicBool,
+    owner: AtomicUsize,
     irq_state: AtomicUsize,
 }
 
 impl TaskStateLock {
     const fn new() -> Self {
         Self {
-            locked: AtomicBool::new(false),
+            owner: AtomicUsize::new(0),
             irq_state: AtomicUsize::new(0),
         }
     }
 
     fn acquire(&self) {
         let irq_state = NoPreemptIrqSave::acquire();
-        assert!(
-            self.locked
-                .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-                .is_ok(),
-            "nested Task state lock acquisition"
-        );
+        let cpu_id = this_cpu_id();
+        let owner = cpu_id
+            .checked_add(1)
+            .expect("CPU id is too large for Task state lock");
+        loop {
+            match self
+                .owner
+                .compare_exchange(0, owner, Ordering::Acquire, Ordering::Relaxed)
+            {
+                Ok(_) => break,
+                Err(current) if current == owner => {
+                    panic!("nested Task state lock acquisition on CPU {cpu_id}")
+                }
+                Err(_) => core::hint::spin_loop(),
+            }
+        }
         self.irq_state.store(irq_state, Ordering::Relaxed);
     }
 
     fn release(&self) {
-        assert!(
-            self.locked
-                .compare_exchange(true, false, Ordering::Release, Ordering::Relaxed)
-                .is_ok(),
-            "Task state lock released without ownership"
+        let cpu_id = this_cpu_id();
+        let owner = cpu_id
+            .checked_add(1)
+            .expect("CPU id is too large for Task state lock");
+        let current = self.owner.load(Ordering::Relaxed);
+        assert_eq!(
+            current, owner,
+            "Task state lock released by CPU {cpu_id}, holder token is {current}"
         );
         let irq_state = self.irq_state.swap(0, Ordering::Relaxed);
+        self.owner.store(0, Ordering::Release);
         NoPreemptIrqSave::release(irq_state);
     }
 }

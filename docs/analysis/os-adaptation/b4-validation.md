@@ -81,7 +81,7 @@ make 时，仍需在 Cargo 编译依赖前同时提供 `SMP` 和 `CPU_NUM`。
 ### O1 代码核对
 
 - `Task` 的 C6 20 个方法已实现；状态只接受调度器四态，内部 `Blocking`/`Waked` 泄漏时 panic。
-- 状态锁由独立原子标志 + 关中断实现，`state`/`set_state`/`set_action` 由调用方持锁；`TaskInner` 已有 action、wake data、IRQ state，`Task` 实现改用无锁访问器。
+- 状态锁由持有者 CPU token + 关中断实现；跨核获取自旋，只有同一 CPU 再次获取才判定为嵌套，`state`/`set_state`/`set_action` 由调用方持锁；修复该并发判定后 `coroutine_test`/`thread_test` 在 4 核下重新编译通过。`TaskInner` 已有 action、wake data、IRQ state，`Task` 实现改用无锁访问器。
 - `restore_thread_context`/`restore_trap_context` 已拆分；trap 恢复按 `sstatus.SPP` 选择 `preempt_return`/`user_return`。`Task::context_type` 从 `StackCtx` 判定。
 - `Irq` 已实现并注册；`priority` 直接读取 `sched_status.priority` 并限制在 0–15，handler 构造默认优先级为 0（Q-005 的边界值由编译期断言覆盖）。
 - `WaitTaskList`、定时器不再写任务状态；线程等待和 join 使用 `scheduler_waker` + `park_current`；协程的 yield/exit future 转给调度器 API；线程 yield/exit 使用调度器入口。`taskctx::wakeup_task`、executor 退出/异步 syscall 和网络模块的旧 Waker 调用仍留给 A5/兼容路径，不作为新等待机制。
@@ -91,5 +91,5 @@ make 时，仍需在 Cargo 编译依赖前同时提供 `SMP` 和 `CPU_NUM`。
 
 - 真实 `sret`/线程/协程恢复、C8 栈交接、C9 idle、C7 trap/handler 和多核时间窗口；B-API 编译或主机审计不能替代。
 - 用户来源 trap、用户任务库、跨进程接收队列和用户态调度器；分别属于 O5/O6 及后续验证。
-- 状态锁在新 C6 之后的真实多核竞争：只能先做调用点审计，再用 B-RUN 和多核测例验证。
+- 状态锁的跨核自旋/同核嵌套区分已按持有者 CPU token 实现并通过编译核对，但真实多核竞争仍需 B-RUN 测例验证；不能只用代码审查代替。
 - 旧二进制和历史测例不是新接口的证据（A7/Q-009）。
