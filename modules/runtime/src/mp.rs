@@ -3,11 +3,13 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 
 static ENTERED_CPUS: AtomicUsize = AtomicUsize::new(1);
 
-/// The main entry point of the ArceOS runtime for secondary CPUs.
+/// The main initialization entry point of the ArceOS runtime for secondary CPUs.
 ///
-/// It is called from the bootstrapping code in [axhal].
+/// It is called from the bootstrapping code in [axhal]. Initialization only;
+/// the platform boot entry closes this CPU's initialization task and enters
+/// the scheduler after this function returns.
 #[no_mangle]
-pub fn rust_main_secondary(cpu_id: usize) -> ! {
+pub fn rust_main_secondary(cpu_id: usize) {
     ENTERED_CPUS.fetch_add(1, Ordering::Relaxed);
 
     info!("Secondary CPU {:x} started.", cpu_id);
@@ -31,11 +33,6 @@ pub fn rust_main_secondary(cpu_id: usize) -> ! {
 
     #[cfg(all(feature = "tls", not(feature = "multitask")))]
     super::init_tls();
-
-    axhal::arch::disable_irqs();
-    trampoline::thread_exit();
-
-    unreachable!()
 }
 
 /// The number of CPUs that have entered the runtime.

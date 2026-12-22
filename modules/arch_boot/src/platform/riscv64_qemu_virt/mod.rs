@@ -37,4 +37,6 @@ unsafe extern "C" fn rust_entry_secondary(cpu_id: usize) {
     trampoline::init_interrupt();
     axhal::cpu::init_secondary(cpu_id);
     runtime::rust_main_secondary(cpu_id);
+    axhal::arch::disable_irqs();
+    trampoline::thread_exit();
 }
