@@ -312,6 +312,16 @@ impl libvsched2::Stack for Stack {
         log::debug!("Returned from Stack::base.");
         res
     }
+
+    /// C8-07：目标用户域的入口栈由用户运行时（A5）提供。
+    ///
+    /// 当前 OS 还没有目标用户任务库，不能把内核 `TaskStack` 对象或内核栈
+    /// 当作用户域对象返回；按 C8 契约返回 `UserStack::empty()`，等 A5 接入
+    /// 用户栈池后再给出 `object`/`sp`。纯内核路径不调用此方法。
+    fn alloc_user() -> libvsched2::UserStack {
+        log::debug!("Calling Stack::alloc_user (A5 user stacks not wired yet).");
+        libvsched2::UserStack::empty()
+    }
 }
 
 /// 特权级切换和地址空间切换
@@ -322,11 +332,10 @@ impl libvsched2::Context for ContextImpl {
     fn into_kernel() -> ! {
         panic!("Should not call `into_kernel` in kernel!");
     }
-    /// 在调度中进入用户态，在空栈中进入`run_task`函数
+    /// C8-06：内核选中用户进程后，经 C8 的 `enter_user` 进入用户调度循环。
     ///
-    /// 参数为进入用户态时应该使用的用户栈的栈顶地址，即sp寄存器的值
-    ///
-    /// 在内核态调度到用户协程后使用
+    /// 参数是用户池提供的入口栈顶；C8 的 `raw_uschedule` 在用户态接收该 sp
+    /// 并先搬运通知/选择本域任务，不直接运行某个用户任务。
     fn into_user(ustack: usize) {
         log::debug!("Calling Context::into_user.");
         let vspace = libvsched2::current_vspace() as *mut ();
@@ -335,32 +344,17 @@ impl libvsched2::Context for ContextImpl {
         let vvar_base = memory_set.lock().vvar_base.as_usize();
         assert!(vvar_base != 0);
         let kernel_vvar_base = &VVAR as *const _ as usize;
-        // `raw_run_task`在用户空间中的映射地址
-        let user_run_task_ptr: *const () =
-            (unsafe { libvsched2::VDSO_VTABLE.raw_run_task.unwrap() } as usize + vvar_base
+        // C8-06：`into_user` 的新目标是用户空间中的 `raw_uschedule`。
+        let user_uschedule_ptr: *const () =
+            (unsafe { libvsched2::VDSO_VTABLE.raw_uschedule.unwrap() } as usize + vvar_base
                 - kernel_vvar_base) as *const ();
 
-        let tf = TrapFrame::init_user_context(user_run_task_ptr as usize, ustack);
+        let tf = TrapFrame::init_user_context(user_uschedule_ptr as usize, ustack);
         log::debug!("Context::into_user: Before user return.");
         unsafe {
             tf.user_return();
         }
         panic!("`into_user`: unreachable!");
-    }
-    /// 在调度中进入用户态寄存器上下文
-    ///
-    /// 参数中的指针指向外部定义的Task类型
-    ///
-    /// 在内核态调度到用户线程后使用
-    fn into_user_context(task: *const ()) {
-        log::debug!("Calling Context::into_user_context.");
-        let task_ref = unsafe { &*(task as *const taskctx::Task) };
-        let tf = task_ref.utrap_frame().unwrap();
-        log::debug!("Context::into_user_context: Before user return.");
-        unsafe {
-            tf.user_return();
-        }
-        panic!("`into_user_context`: unreachable!");
     }
 }
 
