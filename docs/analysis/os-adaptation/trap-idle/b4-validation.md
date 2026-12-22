@@ -12,7 +12,7 @@ applies_to:
 
 # B4：trap/idle 组的验证映射（O2/O3/O4）
 
-> 验证编号和通过边界沿用 [A7](../../../design/os-adaptation/a7-test-build.md) 和 [A3](../../../design/os-adaptation/a3-trap-k-handler.md)/[A4](../../../design/os-adaptation/a4-idle.md)；本文件把 [B1](b1-path-mapping.md) 的差异编号映射到验证方式，不另定一套验收。本文件已按 2026-12-22 审阅意见评审；C8 已到达但其 B-API 尚未同步，**本组尚未开始实现**，因此这里没有 O2/O3/O4 的新测试结果；已有的 C7 B-API 生成/编译记录在[首轮 B4](../kernel-task/b4-validation.md)。C8/R-002 和 C9 的运行验证仍未执行，不能把下面的未来验证命令记成已通过。
+> 验证编号和通过边界沿用 [A7](../../../design/os-adaptation/a7-test-build.md) 和 [A3](../../../design/os-adaptation/a3-trap-k-handler.md)/[A4](../../../design/os-adaptation/a4-idle.md)；本文件把 [B1](b1-path-mapping.md) 的差异编号映射到验证方式，不另定一套验收。本文件已按 2026-12-22 审阅意见评审；C8 B-API 已同步并完成 1/4 核编译，但本文仍按 C7 语义编写，C8-04/09/10 的验证项尚未并入。**本组尚未开始实现**，因此这里没有 O2/O3/O4 的新测试结果；首轮 B-API 的生成/编译记录在[首轮 B4](../kernel-task/b4-validation.md)。C8/R-002 和 C9 的运行验证仍未执行，不能把下面的未来验证命令记成已通过。
 
 ## 差异到验证的映射
 

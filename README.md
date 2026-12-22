@@ -1,7 +1,7 @@
 ## 当前临时构建安排
 
 当前固定提交是 [`scripts/vdso-pins.env`](scripts/vdso-pins.env) 中的
-`VSCHED2_COMMIT`（当前为 C7 `5cad8c6`，尚无 `sched-api-*` tag）。本机 `../vsched2` 目前是 `99cb356`，
+`VSCHED2_COMMIT`（当前为 C8 `c3ac7fc`，尚无 `sched-api-*` tag）。本机 `../vsched2` 目前是 `99cb356`，
 不是这一提交，因此暂时把合作者该提交的干净检出放在
 `target/vdso-inputs/vsched2`（位于被 Git 忽略的 `target/` 下）。
 

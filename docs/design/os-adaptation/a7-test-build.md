@@ -14,6 +14,8 @@ status: decided
 
 **C7 B-API 重生成记录（12/22）**：B-API 固定为 C7 `5cad8c6` 后，删除 `vdso_output` 的干净生成、符号/vtable/helper/VVAR 核对和 `CPU_NUM=1/4` 编译通过；`TrapInfo` vtable 为 3 项，`new_handler` 已删除。生成器宿主构建的 `RUSTFLAGS` 泄漏也已修复。T01 的 C7 生成部分通过，T02 调用样例、T03 运行部分及 T04 仍等 C8/B-RUN，详见 [B4](../../analysis/os-adaptation/kernel-task/b4-validation.md)。
 
+**C8 B-API 重生成记录（12/22）**：B-API 切至 C8 `c3ac7fc` 后重新生成，符号/vtable/helper/VVAR 核对和 `CPU_NUM=1/4` 的 `coroutine_test`/`thread_test` 编译通过；`Stack` 新增 `alloc_user`、`Context` 删除 `into_user_context`，新增 `raw_uschedule`/`resume_current_thread`。C8 无接口 tag；OS 初始化任务通过 `thread_exit` 进入调度器，T02 调用样例、T03 运行部分、T04 与 B-RUN 仍未执行，详见 [B4](../../analysis/os-adaptation/kernel-task/b4-validation.md)。
+
 ## 模型与规则
 
 - **I-01**：每次按[三类基线](../../plans/0001-scheduler-adaptation/sync-protocol.md#三类基线)记录版本、配置、命令、完成标志、超时、结果和首个失败点。结果分通过、失败、未跑；未跑注明前置条件。
@@ -22,7 +24,7 @@ status: decided
 
 ## 路径与验证矩阵
 
-生成入口已由 O0 提供。按 A1 准备固定版本的检出并生成产物后，从 OS 根目录运行 `SMP=1 make run A=apps/coroutine_test`；`CPU_NUM` 可省略，由 Makefile/生成脚本取 `SMP`，显式同时传入时仍必须相等。换 `A=apps/thread_test`，随后把 `SMP` 改为 4。当前只完成了生成和编译；该 B-RUN 入口沿用[原测试分析](../../analysis/os-adaptation/test-plan.md)，等 C8 后再执行。
+生成入口已由 O0 提供。按 A1 准备固定版本的检出并生成产物后，从 OS 根目录运行 `SMP=1 make run A=apps/coroutine_test`；`CPU_NUM` 可省略，由 Makefile/生成脚本取 `SMP`，显式同时传入时仍必须相等。换 `A=apps/thread_test`，随后把 `SMP` 改为 4。当前只完成了生成和编译；OS 初始化任务已通过 `thread_exit` 进入 C8 调度器，但 B-RUN 尚未执行，该入口沿用[原测试分析](../../analysis/os-adaptation/test-plan.md)。
 
 | 编号 / 前置 | 操作 | 判据 |
 |---|---|---|

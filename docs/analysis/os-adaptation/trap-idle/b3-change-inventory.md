@@ -14,7 +14,7 @@ applies_to:
 
 # B3：trap/idle 组的改动清单与依赖（O2/O3/O4）
 
-> 差异编号沿用 [B1](b1-path-mapping.md)，接口见 [B2](b2-interface-changes.md)，验证见 [B4](b4-validation.md)。基线是 C7 `5cad8c6` 和 OS C7 B-API 提交 `9bf783f`；本组尚未改代码。12/22 审阅后，D-01、D-02、D-03、H-01 和 K 初始状态均已决定，B1–B4 已评审；C8 已到达但其 B-API 尚未同步，C9 的 idle 入口尚未到达。
+> 差异编号沿用 [B1](b1-path-mapping.md)，接口见 [B2](b2-interface-changes.md)，验证见 [B4](b4-validation.md)。基线是 C7 `5cad8c6` 和 OS C7 B-API 提交 `9bf783f`；本组尚未改代码。12/22 审阅后，D-01、D-02、D-03、H-01 和 K 初始状态均已决定，B1–B4 已评审。C8 B-API 已同步并完成编译，但本文件仍按 C7 语义编写，C8-04/09/10 的设计影响待更新；C9 的 idle 入口尚未到达。
 
 ## 12/22 审阅后的决定
 

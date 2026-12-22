@@ -56,4 +56,4 @@ applies_to:
 
 O0/O1 已于 2026-12-21 完成 B-API 生成与编译；运行、线程栈和后续场景标记为未跑/等 C8，见 [B4](../../../analysis/os-adaptation/kernel-task/b4-validation.md)。因此本组不声称 B-RUN 通过，也不以代码完成替代联调。
 
-后续 trap/idle 组已通过 A3/A4 评审（2026-12-22）；Q-012 已按 A3 可选方向 2 关闭：handler 只入队请求，专用内核服务派发任务在 handler 外创建子服务任务。C7 实际接口已于 12/22 核对，B-API 仍固定为 `5cad8c6`（无接口 tag）；C8 已完成并到达上游，OS 需要同步其 B-API。本组 B1–B4 已 `reviewed`，[O2/O3/O4 的 C0](../trap-idle/c0-slices.md) 已批准，Q-015 已关闭；K 的当前 C7 `ContextType::Trap` 检查随 C8 同步核对。O5–O6 在各自 A/B 文档和 C0 条目具备后再排。本文件不预写它们的步骤。
+后续 trap/idle 组已通过 A3/A4 评审（2026-12-22）；Q-012 已按 A3 可选方向 2 关闭：handler 只入队请求，专用内核服务派发任务在 handler 外创建子服务任务。C7 实际接口已于 12/22 核对，B-API 现已切至 C8 `c3ac7fc`（无接口 tag）并完成 1/4 核编译，K 的初始 `Coroutine` 登记检查已解除。OS 初始化任务已通过 `thread_exit` 进入 C8 调度器。本组 B1–B4 已 `reviewed`，[O2/O3/O4 的 C0](../trap-idle/c0-slices.md) 已批准，Q-015 已关闭；C8-04/09/10 的 K/线程设计更新待完成。O5–O6 在各自 A/B 文档和 C0 条目具备后再排。本文件不预写它们的步骤。

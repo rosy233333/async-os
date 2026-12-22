@@ -10,7 +10,7 @@ applies_to:
 
 # B2：trap/idle 组的接口变化表（O2/O3/O4）
 
-> 目标接口来源是 vsched2 C7 `5cad8c6` 的 `src/interface.rs`、生成 API 和 A3/A4；本文件只列 O2/O3/O4 的 OS 适配影响。C7 的 `new_handler` 删除和 `TrapInfo` vtable 4→3 已在 `9bf783f` 完成，不再重复列为本组新增改动。本文已按 2026-12-22 用户审阅意见收束；C8 已到达但其 B-API 尚未同步，C9 的 idle 接口尚未到达；用户来源 trap、A5/A6 不在本组。
+> 目标接口来源是 vsched2 C7 `5cad8c6` 的 `src/interface.rs`、生成 API 和 A3/A4；本文件只列 O2/O3/O4 的 OS 适配影响。C7 的 `new_handler` 删除和 `TrapInfo` vtable 4→3 已在 `9bf783f` 完成，不再重复列为本组新增改动。本文已按 2026-12-22 用户审阅意见收束；C8 B-API 已同步并完成编译，但本文仍是 C7 语义，C8-04/09/10 的差异尚未并入。C9 的 idle 接口尚未到达；用户来源 trap、A5/A6 不在本组。
 
 ## 外部接口（vsched2 → OS）
 

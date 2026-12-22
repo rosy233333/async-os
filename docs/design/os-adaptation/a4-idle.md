@@ -18,6 +18,8 @@ applies_to:
 >
 > **12/22 C7 核对**：C7 `5cad8c6` 已删除 `TrapInfo::new_handler`，并把 `kernel_init_main/secondary` 的 `SCHEDULER_WAIT_CONTEXT` 槽设为空；C9 登记 idle 之前旧等待路径明确拒绝运行。A4 的目标不变，C9 尚未实现，O4 未开始。
 >
+> **12/22 C8 同步**：C8 `c3ac7fc` 已实现 `raw_kschedule`/`raw_uschedule`、栈池交接与普通 trap 入口；OS 初始化任务通过 `thread_exit` 进入调度器，但没有 K/handler/idle。C9 的 idle 入口仍未提供，A4/O4 仍未开始。
+>
 > **评审**：A4 已于 2026-12-22 通过组评审并标为 `decided`；C9 idle 入口仍未实现，本文是 O4 的实施输入。
 
 ## 问题/目标/非目标

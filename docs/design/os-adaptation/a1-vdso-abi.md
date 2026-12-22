@@ -16,6 +16,8 @@ applies_to:
 > **12/21 实施记录（O0）**：独立生成入口已经落地：`scripts/gen-vdso.sh` 调用 `scripts/vdso-gen`（固定 `dca791d9` 的 `build_vdso`），验证后写入 `VDSO_STAMP`；`vdso/build.rs` 只校验，不再生成。以 `4f71a0d6`、模板 `dca791d9`、工具链 `nightly-2026-05-26` 生成并核对：`.so` 导出 53 个符号、8 个 vtable、43 个函数，两个 Cargo 根的 helper 分别解析为固定 git rev 与模板本地 path。`CPU_NUM=1` 时实测 `VvarData` 为 115752 B（29 页），`CPU_NUM=4` 时为 121968 B（30 页）；脚本拒绝未固定的 vsched2 检出。干净生成的 wrapper 传递依赖由 `scripts/vdso-wrapper.lock` 固定（当前 `x86_64=0.15.4`），删除 `vdso_output` 后重新生成通过。详细命令与边界见 [B4](../../analysis/os-adaptation/kernel-task/b4-validation.md)。
 >
 > **12/22 C7 B-API 切换**：合作者 main `5cad8c6` 已实现固定 handler 登记、`trap_handler`、`complete_trap`，删除 `TrapInfo::new_handler`；`TrapInfo` vtable 从 4 项变为 3 项。C7 记录报告 49 项主机测试和四核编译通过，普通 trap 仍等 C8，尚无 `sched-api-*` tag。B-API 已固定到 C7；删除 `vdso_output` 后以 C7 干净重生成，得到 55 个导出、8 个 vtable、45 个函数，CPU_NUM=1/4 的 VVAR 为 115752 B/29 页与 121968 B/30 页，`coroutine_test`/`thread_test` 在 1/4 核下完成编译。OS 的 `TrapInfo` 实现已删除 `new_handler`；C7 仍不是 S0。
+>
+> **12/22 C8 B-API 切换**：合作者 main `c3ac7fc` 已实现 C8；C8 记录报告 56 项主机测试、CPU_NUM=4 编译、vDSO 链接和单 hart QEMU 内核冒烟，尚无 `sched-api-*` tag。C8 接口变化包括：`Stack` 新增 `alloc_user() -> UserStack`，`Context` 删除 `into_user_context`，新增 `raw_uschedule`/`resume_current_thread`，`ShadowTasks` 登记不再要求初始 `ContextType::Trap`（保存现场时检查），`VvarData` 布局改变。B-API 已固定到 C8；以 C8 重新生成得到 57 个导出、8 个 vtable、47 个函数，helper 来源核对通过，SMP=1 的 VVAR 为 115752 B/29 页，SMP=4 为 115824 B/29 页。OS 删除 `into_user_context`，`into_user` 改指向 `raw_uschedule`；`Stack::alloc_user` 当前返回 `UserStack::empty()`（A5 目标用户栈未接线）。`coroutine_test`/`thread_test` 在 1/4 核下编译通过；C8 仍无接口 tag，不是 S0，OS 运行验收和 C9 未完成。
 
 ## 问题/目标/非目标
 
@@ -195,8 +197,8 @@ gen-vdso.sh (pin + CPU_NUM/SMP)
 |---|---|---|
 | 单轮生效 | 生成后只跑一次 cargo，使用的就是新 wrapper/.so | 删除 `vdso_output`，运行 `scripts/gen-vdso.sh`，再跑一次 `make`；确认 `libvsched2`/`vdso` 被重新编译、vtable 参数与 `interface.rs` 一致 |
 | 生成可重复 | 从 pin 的 commit 可重复生成 | 重复运行脚本，stamp/符号表不变 |
-| 符号/vtable 与当前 pin 对齐（O0） | 生成物和当前固定接口逐项一致；C7 pin 的 `TrapInfo` 为 3 项，已删除 `new_handler`，已有 `register_trap_handler`/`complete_trap` 等；C8/C9 的其它入口尚未出现，按实际 pin 记录，不能按终版清单误判 | 对照固定提交的 `src/interface.rs`、`vdso_version.map`、`api.rs` 的参数个数 |
-| 符号/vtable 终版移除 | C10 终版不再有 `is_coroutine`/`restore_context`/`match_set_state`/`new_handler`/`into_user_context`；有 `Irq`/`raw_uschedule`/`register_*`/`current_shadow_task`/`complete_trap`/`current_task_waker`/`park_current` | C7/C8 接入后的对应同步点再检查，不能用未到的终版要求阻塞当前 B-API |
+| 符号/vtable 与当前 pin 对齐（O0） | 生成物和当前固定接口逐项一致；C8 pin 的 `TrapInfo` 为 3 项、`Stack` 为 4 项、`Context` 为 2 项，已删除 `into_user_context`，已有 `raw_uschedule`/`register_trap_handler`/`complete_trap` 等；C9 的其它入口尚未出现，按实际 pin 记录，不能按终版清单误判 | 对照固定提交的 `src/interface.rs`、`vdso_version.map`、`api.rs` 的参数个数 |
+| 符号/vtable 终版移除 | C10 终版不再有 `is_coroutine`/`restore_context`/`match_set_state`/`new_handler`/`into_user_context`；有 `Irq`/`raw_uschedule`/`register_*`/`current_shadow_task`/`complete_trap`/`current_task_waker`/`park_current` | C8 已同步到对应入口；C9/C10 的同步点再检查，不能用未到的终版要求阻塞当前 B-API |
 | 无脚本构建 | 避免静默使用旧产物 | 删除/改 stamp 后直接 `cargo build -p trampoline`，build.rs 必须失败并提示运行生成脚本 |
 | 内核初始化 | 所有内核 vtable 非空，启动到第一个任务 | `SMP=1 CPU_NUM=1 make run A=apps/coroutine_test` |
 | 用户初始化 | `init_vdso_vtable(base)` 后 `SMP::cpu_id` 等用户实现可调用；不调用内核函数 | A5 落地后的用户 smoke 测例 |
@@ -206,7 +208,7 @@ gen-vdso.sh (pin + CPU_NUM/SMP)
 
 ## 未决/风险
 
-1. **vsched2 代码与接口基线**：O0 以 C6 `4f71a0d6` 生成并通过接口核对，又按 C7 `5cad8c6` 重新生成并通过 1/4 核编译；两者都没有接口 tag，不能记作 S0。C8/C9 改变其它入口时还要继续重新生成。
+1. **vsched2 代码与接口基线**：O0 以 C6 `4f71a0d6` 生成并通过接口核对，随后按 C7 `5cad8c6` 和 C8 `c3ac7fc` 重新生成并通过 1/4 核编译；C8 在 OS 端新增 `alloc_user`，目前仍为 `UserStack::empty()` 的 A5 占位，`into_user` 已指向 `raw_uschedule`。OS 初始化任务通过 `thread_exit` 进入 C8 调度器，`raw_kschedule` 不是这条 OS 启动路径的入口；运行验收仍需 O2/O3 与 B-RUN；C9 改变 idle 入口时还要继续重新生成。
 2. **生成器写绝对路径**：O0 已由脚本把两个生成项目的 `path` 改写为相对路径，并由 `verify-vdso.py` 检查，不再留下绝对依赖。
 3. **`vdso_output` 被忽略**：O0 已把生成脚本设为 Makefile 前置；产物缺失或 stamp 不匹配时 `vdso/build.rs` 报错，不会静默使用旧产物。
 4. **工具链固定**：OS 的 `rust-toolchain.toml`、生成的 `.so` 和生成工具统一使用 `nightly-2026-05-26`；合作者独立测试记录的 `nightly-2025-12-12` 不是 OS 产物的工具链基线。工具链升级要单独验证。

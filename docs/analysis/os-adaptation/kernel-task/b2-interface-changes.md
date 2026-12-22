@@ -11,7 +11,7 @@ applies_to:
 
 # B2：内核任务组的接口变化表（O0/O1）
 
-> 唯一目标接口来源是 vsched2 `4f71a0d6` 的 `src/interface.rs` 和生成 API；本文只列 O0/O1 的 OS 适配影响。A1/A2/A7 的完整设计见 [设计索引](../../../design/os-adaptation/README.md)，路径见 [B1](b1-path-mapping.md)。当前 B-API 已于 2026-12-22 切换到 C7 `5cad8c6`，删除 `TrapInfo::new_handler` 并新增 handler 登记/完成接口；C7 记录见 [B4](b4-validation.md)，本文的 C6 表保留为 O0/O1 历史基线。
+> 唯一目标接口来源是 vsched2 `4f71a0d6` 的 `src/interface.rs` 和生成 API；本文只列 O0/O1 的 OS 适配影响。A1/A2/A7 的完整设计见 [设计索引](../../../design/os-adaptation/README.md)，路径见 [B1](b1-path-mapping.md)。B-API 已从 C7 切至 C8 `c3ac7fc`，C8 记录见 [B4](b4-validation.md)；本文的 C6 表保留为 O0/O1 历史基线。
 
 ## 生成生成物的接口变化
 

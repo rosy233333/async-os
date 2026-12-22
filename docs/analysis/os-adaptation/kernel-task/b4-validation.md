@@ -13,7 +13,7 @@ applies_to:
 
 # B4：内核任务组的验证映射（O0/O1）
 
-> 测试场景和通过标准以 [A7](../../../design/os-adaptation/a7-test-build.md) 为准；本文只把 [B1](b1-path-mapping.md) 的差异编号映射到测试，不再定义第二套验收。2026-12-21 已执行 O0/O1 在 C6 上的生成与 B-API 编译；2026-12-22 已按 C7 重新生成并通过 1/4 核 B-API 编译（见文末 C7 记录）。B-RUN 及依赖 C8/C9 的运行场景未执行。
+> 测试场景和通过标准以 [A7](../../../design/os-adaptation/a7-test-build.md) 为准；本文只把 [B1](b1-path-mapping.md) 的差异编号映射到测试，不再定义第二套验收。2026-12-21 已执行 O0/O1 在 C6 上的生成与 B-API 编译；2026-12-22 已按 C7 和 C8 重新生成并通过 1/4 核 B-API 编译（见文末 C7/C8 记录；C8 仍无接口 tag）。B-RUN 及 C9 的运行场景未执行。
 
 ## 差异到测试的映射
 
@@ -31,9 +31,9 @@ applies_to:
 
 ## 构建与运行命令
 
-下面命令块保留 O0/O1 在 C6 `4f71a0d6` 时的验证命令；当前 B-API 已固定为 C7
-`5cad8c6`，其生成/编译记录见文末。两种情况下 `VSCHED2_DIR` 都必须指向对应 pin
-的干净检出；本机核对时使用 `target/vdso-inputs/vsched2`（当前已切至 C7 提交）。
+下面命令块保留 O0/O1 在 C6 `4f71a0d6` 时的验证命令；当前 B-API 已切至 C8
+`c3ac7fc`，C8 的生成/编译记录见文末。两种情况下 `VSCHED2_DIR` 都必须指向对应 pin
+的干净检出；本机核对时使用 `target/vdso-inputs/vsched2`（当前已切至 C8 提交）。
 默认的 `../vsched2` 当前是离线镜像 `99cb356`，脚本会拒绝它。模板固定使用相邻的
 `../vdso_crate_template@dca791d9`。
 
@@ -61,7 +61,9 @@ make 时，仍需在 Cargo 编译依赖前同时提供 `SMP` 和 `CPU_NUM`。
 
 生成入口已经存在并由 Makefile 自动调用。最小内核验证入口沿用现有
 `apps/coroutine_test` → `apps/thread_test`，不另建 hello 类应用。上面列出的
-`make run` 是后续 B-RUN 命令，不能在 C8 未提供时记作通过。
+`make run` 是后续 B-RUN 命令；OS 初始化流通过主核 `arch_boot::rust_entry` 和
+副核 `runtime::rust_main_secondary` 中的 `thread_exit` 进入 C8 调度器，但 B-RUN
+尚未执行，K/handler 和 C8 运行边界也尚未完成，当前不能记作通过。
 
 ## O0/O1 执行记录（2026-12-21）
 
@@ -110,3 +112,20 @@ O2/O3 的 K、handler 注册、子服务任务或运行时实现。
 | 生成器宿主构建 | 从 `make` 调用生成器并切换 SMP，使 host `vdso-gen` 重建 | 发现 Makefile 导出的 RISC-V `RUSTFLAGS` 污染 host 链接；`scripts/gen-vdso.sh` 已清除 host 的 `RUSTFLAGS`/`CARGO_ENCODED_RUSTFLAGS`，SMP=1 重试通过 |
 | 未重跑项 | T01 重复生成/非法输入拒绝/日志开关组合、T02 调用样例、T03 运行部分、T04 | 不计为 C7 通过证据；C8/B-RUN 及后续轮次仍须补 |
 | 运行 | C8/B-RUN、真实 trap/handler/委派 | **未跑**；C7 的普通 trap 入口仍受 C8/R-002 门禁 |
+
+## C8 B-API 切换记录（2026-12-22）
+
+本节记录将 B-API 从 C7 `5cad8c6` 切换到 C8 `c3ac7fcf89d73b68a516dbadc6ca8649af09e09d` 的
+接口与编译结果；不包含 O2/O3 的 K/handler 注册、子服务任务或 OS 运行验收。C8 没有
+`sched-api-*` tag，仍只是 B-API。
+
+| 检查 | 执行/证据 | 结果 |
+|---|---|---|
+| 固定输入 | `scripts/vdso-pins.env` 更新为 C8 `c3ac7fc`；模板/vDSO 工具链仍为 `dca791d9`/`nightly-2026-05-26` | C8 无 `sched-api-*` tag；不是 S0 |
+| C8 实现范围 | 对照 C8 记录和 C7→C8 diff：`ShadowTasks` 登记移除初始 `ContextType::Trap` 检查，`Stack` 新增 `alloc_user`，`Context` 删除 `into_user_context`，新增 `raw_uschedule`/`resume_current_thread`，`VvarData` 布局改变；普通 trap 解除门禁但 K/handler 缺失时仍拒绝 | C8 记录报告 56 项主机测试、四核编译、vDSO 链接和单 hart QEMU 内核冒烟；这些不是 OS 验收 |
+| 接口/生成物 | C8 生成后核对导出、vtable 和 helper | 57 个导出、8 个 vtable、47 个函数；helper 来源核对通过（模板 `dca791d9`） |
+| VVAR | C8 下分别生成 SMP=1/4 | `CPU_NUM=1`：115752 B / 29 页；`CPU_NUM=4`：115824 B / 29 页 |
+| OS 适配 | 删除 `ContextImpl::into_user_context`；`into_user` 改指向 `raw_uschedule`；新增 `Stack::alloc_user`，当前返回 `UserStack::empty()`，目标用户栈留给 A5 | `coroutine_test`/`thread_test` 在 SMP=1、4 下编译通过 |
+| OS 调度入口 | 主核 `arch_boot::rust_entry` 和副核 `runtime::rust_main_secondary` 在初始化尾部调用 `thread_exit`；`thread_exit` → C8 `exit` → OS `Task::resched` → `raw_thread_entry`，初始化流由此进入调度器。`raw_kschedule` 不被这条 OS 启动路径使用 | 入口存在不等于 B-RUN；路径正确性仍需运行验证 |
+| OS 现状 | OS 还没有 K/handler；`Stack::alloc_user` 返回空（A5）；当前 OS 直接创建的任务是 `Coroutine`，没有单独的首次 Thread 启动包装；C8-04/09/10 设计尚未并入 | 编译通过不代表 B-RUN；本轮**未跑**任何 `make run` |
+| 未重跑项 | T01 重复生成/非法输入/日志开关、T02 调用样例、C8 库测试本身 | 不计为 C8 B-API 通过证据之外的结论 |

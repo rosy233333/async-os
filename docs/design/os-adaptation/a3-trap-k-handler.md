@@ -23,6 +23,8 @@ applies_to:
 > **12/22 C7 核对**：合作者 main `5cad8c6` 已实现 C7（[C7 记录](https://github.com/lou-xia/vsched2/blob/5cad8c6d29f08d29175dc2ebd86ac00e6cacf356/doc/plans/0003-scheduler-refactor/c7-trap-handler.md)）：`register_trap_handler`、固定 `trap_handler(_reserved)`、`complete_trap`，删除 `new_handler`；`TrapInfo` vtable 从 4 项变为 3 项。C7 记录报告 49 项主机测试、四核编译通过；普通 trap 仍受 C8/R-002 门禁，未打 `sched-api-*` tag。C7 的 `handle_item` 只消费 `handle` 的返回值并在返回后立即 `dealloc`，不要求子服务任务在返回时已经存在；Q-012 的延迟创建方案与该实现兼容。OS B-API 已切换为 C7，1/4 核重生成与编译结果见 [B4](../../analysis/os-adaptation/kernel-task/b4-validation.md)。
 >
 > **12/22 审阅补充（K 初始上下文）**：K 创建时不要求已经保存 Trap 上下文；按普通内核任务构造空业务 Future，初始 `context_type = Coroutine`，不要求初始状态为 `Running`（只要求未 `Exited`）。`register_shadow_task` 成功后由调度模块把它设为 `Running`。当前已固定 C7 `5cad8c6` 的 `register_shadow_task` 仍检查 `ContextType::Trap`；合作者本地已删除该检查但尚未上传，OS 不为该检查增加 `context_type` 特判，等新提交到达后再更新 B-API。
+>
+> **12/22 C8 同步**：C8 `c3ac7fc` 已移除 `register_shadow_task` 的初始 `ContextType::Trap` 检查，改为在真实保存后调用 `begin` 时检查；初始 `Coroutine` 的 K 现可登记。C8-09 还取消了 K 对独立 `thread_stack` 的要求：完整 trap 现场独立保存在 K，恢复以当前内核调度栈为载体。A3 的 K 栈/恢复章节仍按 C7 设计编写，进入 O2 前需要按 C8-09 更新；C8 的普通 trap 门禁也已解除，但要求 K/handler 已登记。
 
 ## 问题/目标/非目标
 

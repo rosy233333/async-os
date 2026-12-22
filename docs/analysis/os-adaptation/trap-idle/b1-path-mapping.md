@@ -16,7 +16,7 @@ applies_to:
 
 # B1：trap/idle 组的路径映射（O2/O3/O4）
 
-> 范围：A3、A4 对应的 trap/K、handler/服务派发和 idle 路径，即 O2/O3/O4。基线：vsched2 B-API C7 `5cad8c6`（无 `sched-api-*` tag），async-os O0/O1 已完成并在 C7 上编译，当前 B-API 切换提交为 `9bf783f`。本文件已按 2026-12-22 用户审阅意见收束；C8 已到达但其 B-API 尚未同步，C9 的 idle 入口尚未到达；用户来源 trap、A5 用户任务库和 A6 接收队列不在本组。测试映射见 [B4](b4-validation.md)，接口见 [B2](b2-interface-changes.md)，依赖与设计补充项见 [B3](b3-change-inventory.md)。
+> 范围：A3、A4 对应的 trap/K、handler/服务派发和 idle 路径，即 O2/O3/O4。基线：vsched2 B-API C7 `5cad8c6`（无 `sched-api-*` tag），async-os O0/O1 已完成并在 C7 上编译；12/22 已将 B-API 切至 C8 `c3ac7fc`。本文件已按 2026-12-22 用户审阅意见收束，但内容仍按 C7 语义编写，C8-04/09/10 的设计影响尚未写入（见计划当前状态）。C9 的 idle 入口尚未到达；用户来源 trap、A5 用户任务库和 A6 接收队列不在本组。测试映射见 [B4](b4-validation.md)，接口见 [B2](b2-interface-changes.md)，依赖与设计补充项见 [B3](b3-change-inventory.md)。
 
 ## 现状与目标
 
