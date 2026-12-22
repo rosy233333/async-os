@@ -61,8 +61,8 @@ make 时，仍需在 Cargo 编译依赖前同时提供 `SMP` 和 `CPU_NUM`。
 
 生成入口已经存在并由 Makefile 自动调用。最小内核验证入口沿用现有
 `apps/coroutine_test` → `apps/thread_test`，不另建 hello 类应用。上面列出的
-`make run` 是后续 B-RUN 命令；OS 初始化流通过主核 `arch_boot::rust_entry` 和
-副核 `runtime::rust_main_secondary` 中的 `thread_exit` 进入 C8 调度器，但 B-RUN
+`make run` 是后续 B-RUN 命令；OS 初始化流通过 `arch_boot` 的
+`rust_entry`/`rust_entry_secondary` 中的 `thread_exit` 进入 C8 调度器，但 B-RUN
 尚未执行，K/handler 和 C8 运行边界也尚未完成，当前不能记作通过。
 
 ## O0/O1 执行记录（2026-12-21）
@@ -126,6 +126,18 @@ O2/O3 的 K、handler 注册、子服务任务或运行时实现。
 | 接口/生成物 | C8 生成后核对导出、vtable 和 helper | 57 个导出、8 个 vtable、47 个函数；helper 来源核对通过（模板 `dca791d9`） |
 | VVAR | C8 下分别生成 SMP=1/4 | `CPU_NUM=1`：115752 B / 29 页；`CPU_NUM=4`：115824 B / 29 页 |
 | OS 适配 | 删除 `ContextImpl::into_user_context`；`into_user` 改指向 `raw_uschedule`；新增 `Stack::alloc_user`，当前返回 `UserStack::empty()`，目标用户栈留给 A5 | `coroutine_test`/`thread_test` 在 SMP=1、4 下编译通过 |
-| OS 调度入口 | 主核 `arch_boot::rust_entry` 和副核 `runtime::rust_main_secondary` 在初始化尾部调用 `thread_exit`；`thread_exit` → C8 `exit` → OS `Task::resched` → `raw_thread_entry`，初始化流由此进入调度器。`raw_kschedule` 不被这条 OS 启动路径使用 | 入口存在不等于 B-RUN；路径正确性仍需运行验证 |
+| OS 调度入口 | 主核 `arch_boot::rust_entry` 和副核 `arch_boot::rust_entry_secondary` 调用 `thread_exit`；`thread_exit` → C8 `exit` → OS `Task::resched` → `raw_thread_entry`，初始化流由此进入调度器。`raw_kschedule` 不被这条 OS 启动路径使用 | 入口存在不等于 B-RUN；路径正确性仍需运行验证 |
 | OS 现状 | OS 还没有 K/handler；`Stack::alloc_user` 返回空（A5）；当前 OS 直接创建的任务是 `Coroutine`，没有单独的首次 Thread 启动包装；C8-04/09/10 设计尚未并入 | 编译通过不代表 B-RUN；本轮**未跑**任何 `make run` |
 | 未重跑项 | T01 重复生成/非法输入/日志开关、T02 调用样例、C8 库测试本身 | 不计为 C8 B-API 通过证据之外的结论 |
+
+## 启动入口统一（2026-12-22）
+
+按用户确认，副核的初始化线程退出从 `runtime::rust_main_secondary` 移到
+`arch_boot::rust_entry_secondary`：
+
+- `runtime::rust_main_secondary` 不再返回 `!`；初始化、等待所有 CPU、开中断和
+  TLS 初始化完成后正常返回，不再在 `runtime` 中禁中断或调用 `thread_exit`。
+- `arch_boot::rust_entry_secondary` 调用 `runtime::rust_main_secondary` 后禁中断并
+  调用 `thread_exit`，与主核 `arch_boot::rust_entry` 的入口位置一致。
+- 重新执行 `SMP=1` 与 `SMP=4` 的 `coroutine_test`/`thread_test` 编译，全部通过；
+  未执行 B-RUN，不能据此声称调度器运行验证完成。

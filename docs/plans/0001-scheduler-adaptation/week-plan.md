@@ -33,7 +33,7 @@ status: active
 | B/C 与验证 | B1–B4（O0/O1）已评审，O0/O1 的 [C0](kernel-task/c0-slices.md) 已批准；trap/idle 组 A3/A4 已通过，[B1–B4](../../analysis/os-adaptation/README.md) 已 `reviewed`，[C0](trap-idle/c0-slices.md) 已批准；运行和线程栈未跑 | 同步 C8 B-API；核对 K 的 `ContextType::Trap` 检查；C8/B-RUN 到位后补真实测例 |
 | 阻塞/限制 | Q-012 已关闭（服务派发任务/请求队列）；Q-014 的内核路径已定、用户映射留给 A5；用户来源 trap 和完整用户调度器不列入本周 | 不在本周通过改写影子任务模型解除 K 同核限制 |
 
-O0/O1 的编译目标已于 12/21 提前完成；A3/A4 已于 12/22 通过组评审；B-API 已切至 C8 `c3ac7fc` 并完成 1/4 核重生成/编译（无接口 tag）。trap/idle 组的 B1–B4 已 `reviewed`、C0 已批准，Q-015 已关闭；C8 的 K 初始 Coroutine 检查已解除。OS 初始化流已通过主核 `arch_boot::rust_entry` 和副核 `runtime::rust_main_secondary` 的 `thread_exit` 进入 C8 调度器；A2/A3/B/C 尚未按 C8-04/09/10 更新，B-RUN 未跑，不能用编译通过替代运行验证。下面七天表保留原排期。
+O0/O1 的编译目标已于 12/21 提前完成；A3/A4 已于 12/22 通过组评审；B-API 已切至 C8 `c3ac7fc` 并完成 1/4 核重生成/编译（无接口 tag）。trap/idle 组的 B1–B4 已 `reviewed`、C0 已批准，Q-015 已关闭；C8 的 K 初始 Coroutine 检查已解除。OS 初始化流已通过主核 `arch_boot::rust_entry` 和副核 `arch_boot::rust_entry_secondary` 的 `thread_exit` 进入 C8 调度器；A2/A3/B/C 尚未按 C8-04/09/10 更新，B-RUN 未跑，不能用编译通过替代运行验证。下面七天表保留原排期。
 
 ## 1. 起点与优先讨论的问题
 
