@@ -191,7 +191,7 @@ async fn spawn_service(request: DelegatedTrap) {
         policy: SchedPolicy::SCHED_FIFO,
         priority: 1,
     });
-    // KERNEL_EXECUTOR 的 new_ktask 默认 pid 为 1；task=None 必须回到内核 pid=0。
+    // new_ktask 继承 Executor 的 pid；这里按本请求的目标 pid 再显式设置一次。
     task.set_process_id(target_pid as u64);
 
     // 新增任务尚未发布；把一份引用交给调度器，局部 Arc 随后释放。

@@ -35,7 +35,8 @@ use taskctx::{BaseScheduler, Task, TaskInner, TaskRef, TaskState, TrapFrame};
 use taskctx::{Scheduler, TaskId};
 
 const FD_LIMIT_ORIGIN: usize = 1025;
-pub const KERNEL_EXECUTOR_ID: u64 = 1;
+/// 内核进程 id；与 C8 进程表的内核项（索引 0）一致。
+pub const KERNEL_EXECUTOR_ID: u64 = 0;
 pub static TID2TASK: Mutex<BTreeMap<u64, TaskRef>> = Mutex::new(BTreeMap::new());
 pub static PID2PC: Mutex<BTreeMap<u64, Arc<Executor>>> = Mutex::new(BTreeMap::new());
 
