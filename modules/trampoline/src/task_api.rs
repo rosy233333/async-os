@@ -398,6 +398,19 @@ pub fn thread_join(task: &TaskRef) -> Option<i32> {
 //     }
 // }
 
+/// 把用户同步 trap 的完整现场保存到本 CPU 的 K，不取走当前内核栈。
+///
+/// 必须在关中断、已进入 trap 入口但尚未调用 `raw_trap_entry` 时调用。
+pub fn save_shadow_trap_context(tf: &TrapFrame) {
+    let shadow = libvsched2::current_shadow_task();
+    assert!(
+        !shadow.is_null(),
+        "shadow task is not registered for this CPU"
+    );
+    let task = unsafe { &*(shadow as *const taskctx::Task) };
+    task.set_trap_ctx_no_stack(Box::into_raw(Box::new(tf.clone())));
+}
+
 /// 恢复同特权级线程上下文。
 ///
 /// 不切换地址空间，不设置当前栈；保存的上下文必须来自 `CtxType::Thread`。

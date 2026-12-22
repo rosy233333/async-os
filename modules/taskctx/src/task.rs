@@ -881,6 +881,25 @@ impl TaskInner {
         top.as_usize()
     }
 
+    /// 保存不带内核栈的完整 trap 现场（K 路径）。
+    ///
+    /// 调用方须保证目标任务当前没有旧的未处理现场，并在关中断条件下调用。
+    /// 本函数只保存 `TrapFrame` 和 `Interrupt` 类型，不取走当前内核栈。
+    pub fn set_trap_ctx_no_stack(&self, trap_frame: *const TrapFrame) {
+        assert!(!trap_frame.is_null(), "saved trap frame is null");
+        let stack_ctx = unsafe { &mut *self.stack_ctx.get() };
+        assert!(
+            stack_ctx.is_none(),
+            "{} already has a live saved context",
+            self.id_name()
+        );
+        stack_ctx.replace(StackCtx {
+            kstack: None,
+            trap_frame,
+            ctx_type: CtxType::Interrupt,
+        });
+    }
+
     pub fn get_stack_ctx(&self) -> Option<StackCtx> {
         // log::warn!(
         //     "call get_stack_ctx() for task {:#x}",

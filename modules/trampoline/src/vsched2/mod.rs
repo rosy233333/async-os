@@ -18,6 +18,7 @@ use taskctx::{TaskStack, TaskState, TrapFrame};
 use vdso::VVAR;
 
 // mod stack;
+mod shadow;
 pub mod task;
 
 #[repr(transparent)]
@@ -698,6 +699,7 @@ pub(crate) fn init_vsched2() {
         Box::into_raw(init_stack) as _,
         Arc::into_raw(init_task) as _,
     );
+    shadow::init_current_cpu();
 }
 
 #[cfg(feature = "smp")]
@@ -708,4 +710,5 @@ pub(crate) fn init_vsched2_secondary() {
         Box::into_raw(init_stack) as _,
         Arc::into_raw(init_task) as _,
     );
+    shadow::init_current_cpu();
 }

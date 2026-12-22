@@ -122,54 +122,43 @@ fn slow_path_entry(tf: &TrapFrame) -> ! {
     //     sip.ssoft(),
     //     sip.sext()
     // );
+    let scause = tf.get_scause_type();
     #[cfg(not(feature = "irq"))]
-    if let Trap::Interrupt(i) = tf.get_scause_type() {
+    if let Trap::Interrupt(_) = scause {
         backtrace::dump_trap_backtrace(tf);
         panic!(
             "slow_path_entry: current_task: {:?}, scause: {:?}, trap_frame: {:#x?}",
             current_task().id_name(),
-            tf.get_scause_type(),
+            scause,
             tf
         );
     }
-    if let Trap::Exception(e) = tf.get_scause_type() {
-        // backtrace::dump_trap_backtrace(tf);
-        panic!(
-            "slow_path_entry: current_task: {:?}, scause: {:?}, trap_frame: {:#x?}",
-            current_task().id_name(),
-            tf.get_scause_type(),
-            tf
-        );
-    }
-    let tf_c = Box::new(tf.clone()); // 需要clone的原因是当前trapframe存储于内核栈上，该内核栈在出调度器时就会被回收。
-                                     // 该 Box 的所有权以裸指针形式存入 StackCtx.trap_frame，
-                                     // 在 restore_from_stack_ctx 恢复中断上下文时收回并释放，不会泄漏。
 
-    // warn!("slow_path_entry: before setting stack ctx");
-    current_task().set_stack_ctx(Box::into_raw(tf_c), taskctx::CtxType::Interrupt);
-    // warn!("slow_path_entry: after setting stack ctx");
+    let from_user = tf.sstatus & (1 << 8) == 0;
+    let trap_type = match scause {
+        Trap::Exception(_) => 0,
+        Trap::Interrupt(_) => 1,
+    };
+
+    if from_user {
+        // 用户态发生的同步异常或中断都由内核处理：K 只保存完整用户现场，
+        // 不取走当前内核栈；C8 的 begin 会在 trap_entry 中检查 K 的 Trap
+        // 现场，并把 CURRENT_TASK 切到 K。`privilege == 1` 的用户态处理
+        // 中断不经过这条路径。
+        crate::save_shadow_trap_context(tf);
+    } else {
+        // 内核任务被 trap 时保留自己的执行栈；StackCtx 同时带走当前内核栈和完整现场。
+        let tf_c = Box::new(tf.clone());
+        current_task().set_stack_ctx(Box::into_raw(tf_c), taskctx::CtxType::Interrupt);
+    }
+
     let raw_trap_entry_ptr = unsafe {
         (libvsched2::VDSO_VTABLE.raw_trap_entry.as_ref().unwrap() as *const _ as *const ()
             as *const fn(usize, usize) -> !)
     };
     assert!(raw_trap_entry_ptr.is_null() == false);
     let raw_trap_entry = unsafe { &*raw_trap_entry_ptr };
-    // 判断是否为外部中断
-    if let Trap::Interrupt(_) = tf.get_scause_type() {
-        // // 恢复sp至栈底，栈底即为tf+size_of::<TrapFrame>()。
-        // let stack_base = tf as *const _ as usize + core::mem::size_of::<TrapFrame>();
-        // unsafe {
-        //     asm!("mv sp, {}", in(reg) stack_base);
-        // }
-        raw_trap_entry(1, 0);
-    } else {
-        // // 恢复sp至栈底，栈底即为tf+size_of::<TrapFrame>()。
-        // let stack_base = tf as *const _ as usize + core::mem::size_of::<TrapFrame>();
-        // unsafe {
-        //     asm!("mv sp, {}", in(reg) stack_base);
-        // }
-        raw_trap_entry(0, 0);
-    }
+    raw_trap_entry(trap_type, 0);
 }
 
 // macro_rules! include_save_regs_macros {
