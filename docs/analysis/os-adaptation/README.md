@@ -8,7 +8,7 @@
 >
 > **12/22 C7 B-API 与组评审**：B-API 已由 C6 切换到 C7 `5cad8c6`，O0/O1 在 C7 上完成 1/4 核重生成/编译，记录见 [B4](kernel-task/b4-validation.md)；A3/A4 已通过组评审并转 `decided`。内核任务组的 B1–B4 仍是 C6 基线材料；trap/idle 组的 B 草案见下。
 >
-> **12/22 trap/idle 组 B 草案**：O2/O3/O4 的 [B1](trap-idle/b1-path-mapping.md)/[B2](trap-idle/b2-interface-changes.md)/[B3](trap-idle/b3-change-inventory.md)/[B4](trap-idle/b4-validation.md) 已起草，状态为 `draft`；尚未评审，尚未改代码。B3 的 D-01（K 初始上下文）、D-02（现场写回）和 D-03（内联/委派）需要用户确认。C8/R-002、C9 未到达，O4 不能开始。
+> **12/22 trap/idle 组 B 评审**：O2/O3/O4 的 [B1](trap-idle/b1-path-mapping.md)/[B2](trap-idle/b2-interface-changes.md)/[B3](trap-idle/b3-change-inventory.md)/[B4](trap-idle/b4-validation.md) 已按用户审阅意见收束并转为 `reviewed`，尚未改代码。D-01、D-02（Q-015）、D-03、H-01 和 K 初始状态均已决定；请求槽保留 `TrapFrame` 副本并补内部写回接口。C8 已到达，但其 B-API 尚未同步；当前 C7 `5cad8c6` 的 K 登记仍检查 `ContextType::Trap`，需在后续 B-API 同步中处理。C9 未到达，O4 不能开始。
 >
 > **目录**：B 文档按实施组放在 `kernel-task/` 与 `trap-idle/` 子目录；C0 分别在 [kernel-task/c0-slices.md](../../plans/0001-scheduler-adaptation/kernel-task/c0-slices.md) 和 [trap-idle/c0-slices.md](../../plans/0001-scheduler-adaptation/trap-idle/c0-slices.md)。
 
@@ -30,10 +30,10 @@
 | [kernel-task/b2-interface-changes.md](kernel-task/b2-interface-changes.md) | O0/O1 的 OS 接口变化、理由和受影响模块 | reviewed |
 | [kernel-task/b3-change-inventory.md](kernel-task/b3-change-inventory.md) | 缺失/保留代码点、依赖、编译验证边界和外部变化 | reviewed |
 | [kernel-task/b4-validation.md](kernel-task/b4-validation.md) | B1 差异到 A7 测试的映射、运行边界和不能证明的内容 | reviewed |
-| [trap-idle/b1-path-mapping.md](trap-idle/b1-path-mapping.md) | trap/idle 组 O2/O3/O4 的目标到当前代码路径、差异编号与代码锚点 | draft |
-| [trap-idle/b2-interface-changes.md](trap-idle/b2-interface-changes.md) | O2/O3/O4 的 OS 接口变化、handler/Q-012 约束和受影响模块 | draft |
-| [trap-idle/b3-change-inventory.md](trap-idle/b3-change-inventory.md) | 本组代码点清单、依赖、设计补充项和编译验证边界 | draft |
-| [trap-idle/b4-validation.md](trap-idle/b4-validation.md) | 本组差异到 A7/T05/T06 的验证映射和阻塞项 | draft |
+| [trap-idle/b1-path-mapping.md](trap-idle/b1-path-mapping.md) | trap/idle 组 O2/O3/O4 的目标到当前代码路径、差异编号与代码锚点 | reviewed |
+| [trap-idle/b2-interface-changes.md](trap-idle/b2-interface-changes.md) | O2/O3/O4 的 OS 接口变化、handler/Q-012 约束和受影响模块 | reviewed |
+| [trap-idle/b3-change-inventory.md](trap-idle/b3-change-inventory.md) | 本组代码点清单、依赖、设计补充项和编译验证边界 | reviewed |
+| [trap-idle/b4-validation.md](trap-idle/b4-validation.md) | 本组差异到 A7/T05/T06 的验证映射和阻塞项 | reviewed |
 | [vsched2 侧 OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) | vsched2 侧的 vtable/ABI/接口/验证义务；与 OS 改动分开 | draft |
 
 ## 结论摘要

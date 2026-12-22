@@ -1,5 +1,5 @@
 ---
-status: draft
+status: reviewed
 applies_to:
   - modules/trampoline/src/arch/riscv
   - modules/trampoline/src/vsched2
@@ -16,7 +16,7 @@ applies_to:
 
 # B1：trap/idle 组的路径映射（O2/O3/O4）
 
-> 范围：A3、A4 对应的 trap/K、handler/服务派发和 idle 路径，即 O2/O3/O4。基线：vsched2 B-API C7 `5cad8c6`（无 `sched-api-*` tag），async-os O0/O1 已完成并在 C7 上编译，当前 B-API 切换提交为 `9bf783f`。本文件仍是评审草案：C8 的调度选择/栈交接与 C9 的 idle 入口尚未到达，用户来源 trap、A5 用户任务库和 A6 接收队列不在本组。测试映射见 [B4](b4-validation.md)，接口见 [B2](b2-interface-changes.md)，依赖与设计补充项见 [B3](b3-change-inventory.md)。
+> 范围：A3、A4 对应的 trap/K、handler/服务派发和 idle 路径，即 O2/O3/O4。基线：vsched2 B-API C7 `5cad8c6`（无 `sched-api-*` tag），async-os O0/O1 已完成并在 C7 上编译，当前 B-API 切换提交为 `9bf783f`。本文件已按 2026-12-22 用户审阅意见收束；C8 已到达但其 B-API 尚未同步，C9 的 idle 入口尚未到达；用户来源 trap、A5 用户任务库和 A6 接收队列不在本组。测试映射见 [B4](b4-validation.md)，接口见 [B2](b2-interface-changes.md)，依赖与设计补充项见 [B3](b3-change-inventory.md)。
 
 ## 现状与目标
 
@@ -51,13 +51,12 @@ slow path 仍把 trap 保存到 `current_task`（`modules/trampoline/src/arch/ri
 
 ### K-01 per-CPU K 的 TCB、上下文和登记
 
-当前没有 K 或 per-CPU K 存储。可复用的 C7 接口是 `register_shadow_task(cpu_id, task) -> bool` 和 `current_shadow_task() -> *mut ()`。C6/C7 的登记实现校验任务为内核对象且有 `ContextType::Trap`（`vsched2@5cad8c6 src/shadow.rs:45-65`），并把逻辑空闲状态初始化为 `Running`。
+当前没有 K 或 per-CPU K 存储。可复用的 C7 接口是 `register_shadow_task(cpu_id, task) -> bool` 和 `current_shadow_task() -> *mut ()`。当前固定 C7 `5cad8c6` 的登记实现仍校验任务为内核对象且有 `ContextType::Trap`（`vsched2@5cad8c6 src/shadow.rs:45-65`），并把逻辑空闲状态初始化为 `Running`；合作者已说明本地删除该 context type 检查、尚未上传，本组不为此增加 ContextType 特判。
 
 OS 侧的现有约束：
 
-- `TaskInner` 只有 `utrap_frame`/`StackCtx` 表示，没有 K 角色；`Task::context_type` 在无 `StackCtx` 时返回 `Coroutine`（`modules/trampoline/src/vsched2/mod.rs:108-114`、`modules/taskctx/src/task.rs:198-242`、`:581`、`:853-920`）。
-- A3 同时要求 K 的 `StackCtx` 在保存新 trap 前为空（A3 I-04），但 C6 登记要求它报告 `Trap`。这项初始状态冲突需要在 O2 前补 A2/A3 说明，见 B3 的 D-01。
-- 当前 `TaskInner::new` 的初始状态和名字会影响初始上下文类型、优先级和 IRQ 包装；K 需要的状态是 `Running`、优先级最低、没有业务 Future，不能直接照搬普通内核任务。
+- `TaskInner` 只有 `utrap_frame`/`StackCtx` 表示，没有 K 角色；`Task::context_type` 在无 `StackCtx` 时返回 `Coroutine`（`modules/trampoline/src/vsched2/mod.rs:108-114`、`modules/taskctx/src/task.rs:198-242`、`:581`、`:853-920`）。这正是 K 初始上下文的要求：K 用空业务 Future 创建普通任务，初始 `Coroutine`，首次 trap 保存后自然成为 `Trap`；A3 I-04 的“保存前没有活动 StackCtx”与该路径一致。
+- K 创建后不要求初始状态为 `Running`，只要求不是 `Exited`；`register_shadow_task` 成功后在调度模块中把状态设为 `Running`。K 仍需优先级最低、独立内核栈和与 CPU 同生命周期的存储（A3/A2）。
 - 现有 `init_vsched2`/`init_vsched2_secondary` 只创建 boot task（`:690-715`）；没有每 CPU 存储、登记调用或 K 生命周期。
 
 ### H-01 handler 创建、登记和运行入口
@@ -66,8 +65,8 @@ OS 侧的现有约束：
 
 OS 侧必须补上：
 
-- 用现有 Future 创建入口包装同步函数 `async move { libvsched2::api::trap_handler(ptr::null()) }`；`new_ktask` 当前是异步函数（`modules/executor/src/executor.rs:983-1008`），而 `init_vsched2` 是同步初始化路径，需补同步服务任务构造或等价初始化路径（B3 H-01）。
-- handler 的名称、初始状态、pid、优先级和 IRQ 包装。`TaskInner::new` 当前以名称 `trap_handler` 特判优先级和 IRQ wrapper（`modules/taskctx/src/task.rs:303-351`）；A3 要求 handler 初始 pid=0、优先级最高、运行在关中断入口。
+- 用现有 Future 创建入口包装同步函数 `async move { libvsched2::api::trap_handler(ptr::null()) }`；`new_ktask` 是异步函数（`modules/executor/src/executor.rs:983-1008`），同步初始化路径可以直接使用本模块的 `block_on` 调用它（`modules/trampoline/src/vsched2/mod.rs:678`）。
+- handler 的初始状态、pid、优先级和 IRQ 状态。A3 要求 handler 初始 pid=0、优先级最高、运行在关中断入口；handler 的初始中断状态设为关中断，恢复协程时按其保存的中断状态恢复，不把恢复解释为强制开中断。`TaskInner::new` 当前以名称 `trap_handler` 特判优先级和 IRQ wrapper（`modules/taskctx/src/task.rs:303-351`），实现不能把正确性只建立在名称上。
 - handler 的 Arc 生命周期必须延伸到 CPU 下线；登记接口只保存裸指针，OS 不能在中途释放任务（B3 H-01/S-04）。
 - C7 `trap_handler` 的实际入口、固定队列归属和完成语义见 A3；当前没有对它的调用点。
 
@@ -79,7 +78,7 @@ OS 侧必须补上：
 - `1`：请求复制入队，handler 不发布，后续由子服务任务调用 `complete_trap`；
 - `-1`：入队前失败，由 C7 按约定处理。
 
-现有 `vsched2_trap_handle` 的入口仍直接使用旧用户任务及其 `utrap_frame`（如 `:449-457`），不能直接放进新 handler；A3 的 K 路径和 A5 的目标用户任务库需要替代这条旧处理路径。当前所有实际 trap 处理函数均为 async，O3 需要先确定哪些 trap 可以在 handler 内联；该分类未在 A3 中落到 OS 代码，见 B3 的 D-03。
+现有 `vsched2_trap_handle` 的入口仍直接使用旧用户任务及其 `utrap_frame`（如 `:449-457`），不能直接放进新 handler；A3 的 K 路径和 A5 的目标用户任务库需要替代这条旧处理路径。当前所有实际 trap 处理函数均为 async；按 12/22 审阅意见，O3 初始版本把所有请求都交给子服务任务，`0` 内联路径保留为接口能力。未来工作：分析当前 syscall 处理流程哪些实际不阻塞；实际不阻塞的保留现有 `block_on` 实现，会阻塞的交给子服务任务（见 B3 后续工作）。
 
 ### S-01～S-04 请求队列、服务派发和子服务任务
 
@@ -89,7 +88,7 @@ OS 侧必须补上：
 - 当前任务启动/入队 API `push_task_into_current` 的实际使用点 `spawn_raw`（`modules/executor/src/api.rs:61-92`）；
 - C7 的调度器阻塞队列接口 `alloc_block_queue`、`block`/`block_async`、`wake`（`vsched2@5cad8c6 src/api.rs:870`、`:931-995`）。
 
-目标边界见 A3：全局唯一的固定容量请求队列、一个不绑定 CPU 的派发任务、每个请求创建一个一次性子服务任务。队列槽大小/容量、满队列返回 `-1`、入队后创建失败 panic、释放队列锁后再唤醒、派发任务排空后再阻塞等规则已经由 Q-012 决定。当前没有实现这些结构；O3 的代码点和生命周期问题列在 B3 S-01～S-04。
+目标边界见 A3：全局唯一的固定容量请求队列、一个不绑定 CPU 的派发任务、每个请求创建一个一次性子服务任务。队列槽大小/容量、满队列返回 `-1`、入队后创建失败 panic、释放队列锁后再唤醒、派发任务排空后再阻塞等规则已经由 Q-012 决定。当前没有实现这些结构；O3 的代码点和生命周期问题列在 B3 S-01～S-04。Q-015 已决定保留 `TrapFrame` 副本，只补内部现场写回接口。
 
 ### L-01/L-02 idle
 
@@ -106,4 +105,4 @@ C7 已把 `SCHEDULER_WAIT_CONTEXT` 槽置空（`vsched2@5cad8c6 src/api.rs:54`�
 
 ## 评审重点
 
-本组先要关闭 B3 的 D-01（K 的初始 context type）、D-02（trap frame 结果写回）和 D-03（内联/委派分类），再进入 O2/O3 实现。A3/A4 的设计本身不在这份 B 文档中重开；当前问题是它们到 OS 代码的落点和 C7 接口约束之间需要补充说明。下一次实现前的检查见 [B4](b4-validation.md) 和 [C0 草案](../../../plans/0001-scheduler-adaptation/trap-idle/c0-slices.md)。
+K 的 context type 不再作为设计阻塞项，但当前 C7 `5cad8c6` 的检查仍使 K 登记不能在此 pin 上通过，需等上游更新；C8 到达后还需先完成 B-API 同步。内联/委派策略已按 12/22 审阅意见决定为当前全部委派，并记录未来 syscall 分类工作；Q-015 的请求槽/写回决定见 B3。下一次实现前的检查见 [B4](b4-validation.md) 和 [C0](../../../plans/0001-scheduler-adaptation/trap-idle/c0-slices.md)。

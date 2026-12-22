@@ -39,7 +39,7 @@ applies_to:
 - 明确 `state_lock_acquire/release` 的 OS 实现边界：`state()`/`set_state()`/`set_action()` 自身不同步，调用方必须持有状态锁；OS 用独立不可重入锁；
 - 明确线程/协程的外部等待：协程用 `poll(cx)` 的 Waker，线程用 `current_task_waker()` + `park_current()`；
 - 明确 `context_type`、`is_kernel`、`pid`、`priority`、`set_wake_data` 对内核任务、K、idle 的取值；
-- 明确 K 的上下文存储在 `StackCtx(CtxType::Interrupt)`，不使用 `utrap_frame`；
+- 明确 K 创建时没有已保存上下文（空业务 Future、初始 `Coroutine`），首次 trap 后使用 `StackCtx(CtxType::Interrupt)`，不使用 `utrap_frame`；
 - 明确线程/trap 上下文恢复的拆分和 `sstatus.SPP` 判定；
 - 明确 OS 等待队列与调度器阻塞队列的边界：OS 等待队列保留，线程/协程都用 Waker；调度器不增加停车层。
 
@@ -81,7 +81,7 @@ applies_to:
 | 内核线程 | OS 内核 vtable | `TaskInner`，`context_type = Thread` |
 | 内核协程 | OS 内核 vtable | `TaskInner`，`context_type = Coroutine` |
 | 内核任务被 trap | OS 内核 vtable | `context_type = Trap` |
-| 影子任务 K | OS 内核 vtable | `context_type = Trap`，pid = 被中断用户任务 U 的 pid |
+| 影子任务 K | OS 内核 vtable | 创建时为 `Coroutine`；用户 trap 保存到 K 后为 `Trap`；pid = 被中断用户任务 U 的 pid |
 | idle | OS 内核 vtable | 以协程创建时初始 `Coroutine`；被中断后 `Trap`；调用线程 API 后 `Thread`；不要求独立栈 |
 | 用户任务 | 用户 vtable/用户任务库 | 不由内核 `TaskInner` 表示；A5 |
 
@@ -127,7 +127,8 @@ OS 不直接调用 `set_state`/`set_action` 完成让权、阻塞或唤醒；只
 
 ### K 的上下文存储：`StackCtx(CtxType::Interrupt)`
 
-- K 是内核任务，保存的是 trap/interrupt 上下文；`TrapInfo::from_task` 和 `Task::context_type` 都从 `StackCtx` 得到 trap 上下文，K 不需要特判；
+- K 创建时没有已保存的 trap 上下文：用空业务 Future 构造普通内核任务，初始 `context_type = Coroutine`，不需要为 K 做 `context_type` 特判；
+- 用户 trap 保存到 K 后，K 使用 `StackCtx(CtxType::Interrupt)`；`TrapInfo::from_task` 和 `Task::context_type` 都从该 `StackCtx` 得到 trap 上下文；
 - `utrap_frame` 属于旧内核用户任务表示；目标用户任务在用户任务库中，K 不应借用它；
 - 实现注意：`set_stack_ctx` 会带 `kstack`，`run_shadow_task`/调度器要按现有约定消费或替换；K 使用独立内核栈，不能被调度器栈或 idle 的 Trap 上下文持有的栈覆盖。
 
@@ -139,7 +140,7 @@ OS 不直接调用 `set_state`/`set_action` 完成让权、阻塞或唤醒；只
 - **I-04 状态锁是唯一同步点**：`state()`/`set_state()`/`set_action()` 自身不获取、不释放锁；调用方必须持有 `state_lock`；锁不可重入，临界区覆盖完整读改写以及需要与队列/通知原子衔接的操作。OS 实现独立不可重入锁 + 无锁访问器；OS 调用点要按 vsched2 Q-076 审计。
 - **实现选择**：不采用“多个 CPU 各自置位”的无锁位图作为互斥条件；那样会允许同时置多个位，破坏互斥。正确做法必须把锁字从 0 原子地变为当前 CPU 的位或 token，这与持有者 CPU token 等价，且不受固定位数限制。
 - **I-05 OS 不设置普通任务的状态/action**：OS 的让权、阻塞、唤醒、定时路径不直接调用 `Task::set_state`/`set_action`；状态/action 由调度器循环/API 设置。OS 只提供原语和调度器 waker 的调用点。K 的完成发布通过 `complete_trap`，见 A3。
-- **I-06 context_type**：K 固定 `Trap`；有 `StackCtx::Interrupt` 的任务为 `Trap`；有 `StackCtx::Thread` 的任务为 `Thread`；无 `StackCtx` 的协程为 `Coroutine`。`utrap_frame` 不参与内核 `Task` 的 `context_type`；用户任务由用户任务库实现。
+- **I-06 context_type**：有 `StackCtx::Interrupt` 的任务为 `Trap`；有 `StackCtx::Thread` 的任务为 `Thread`；无 `StackCtx` 的协程为 `Coroutine`。K 创建时无 `StackCtx`，因此初始为 `Coroutine`；首次 trap 后为 `Trap`，不为 K 做额外特判。`utrap_frame` 不参与内核 `Task` 的 `context_type`；用户任务由用户任务库实现。
 - **I-07 is_kernel**：内核线程/协程、K、idle 为 `true`；用户任务不由内核 vtable 表示，其 `is_kernel` 由用户任务库定义。不能用 `pid == 0` 或 `is_coroutine` 推断。
 - **I-08 pid**：内核任务返回所属进程 id（内核进程为 0）；K 返回被中断用户任务 U 的 pid，由 trap 入口 `set_pid`；idle 为 0。
 - **I-09 priority**：来源是 `TaskInner.sched_status.priority`；按 vsched2 约定 `0` 最高、`LOWEST_PRIORITY` 最低。返回值超出范围时，低于 `HIGHEST_PRIORITY` 就按 `HIGHEST_PRIORITY` 处理，高于 `LOWEST_PRIORITY` 就按 `LOWEST_PRIORITY` 处理。K/idle 不参与就绪队列，返回 `LOWEST_PRIORITY`。用户可见的调度策略到该值的映射不在 A2 范围。
@@ -246,7 +247,7 @@ Q-012 的补充：[A3](a3-trap-k-handler.md) 的专用内核服务派发任务�
 | `task_api::yield_now`/`exit_current` | 置 `Runable`/`Exited` | 调用调度器 API；OS 不置状态/action | 状态/action 由调度器设置 |
 | 线程外部等待 | 只能进 block queue/OS waker | `current_task_waker()` + `park_current()`；Waker 由 OS 等待队列保存 | 线程没有 `poll(cx)`，但不需要调度器停车层（D-007） |
 | K 完成发布 | 无 | 子服务任务调用 `complete_trap(task, is_shadow)` | OS 不直接置 K 状态；A3 |
-| K 的上下文 | `utrap_frame` 或通用上下文 | `StackCtx(CtxType::Interrupt)` | 与 `restore_trap_context`/`TrapInfo::from_task` 一致，避免 K 特判 |
+| K 的上下文 | `utrap_frame` 或通用上下文 | 初始无保存上下文/`Coroutine`；首次 trap 后为 `StackCtx(CtxType::Interrupt)` | K 以普通任务创建，不为 K 特判；`restore_trap_context`/`TrapInfo::from_task` 使用 trap 后的上下文 |
 | 用户任务 | 内核 `TaskInner` + `utrap_frame` | 用户任务库/用户 vtable | 目标用户任务不在内核定义（A5） |
 
 ### Q-005 优先级核对（已决定）
@@ -268,7 +269,7 @@ Q-012 的补充：[A3](a3-trap-k-handler.md) 的专用内核服务派发任务�
 7. 线程等待：注册 Waker → 重新检查条件 → `park_current()`；协程等待使用 `poll(cx)` 的 Waker。不把 block queue 当通用停车层。
 8. `restore_from_stack_ctx` 拆成两个函数；`Task::restore_*` 按 `context_type` 调用；`restore_trap_context` 读 `sstatus.SPP` 分支。
 9. `Task::poll` 使用传入 `cx`，删除内部 `waker_from_task`。
-10. K/idle 不新增独立任务种类（逻辑角色由登记表达）；K 使用独立内核栈；K 的 `dealloc` 不释放槽位；K 的 trap 上下文固定用 `StackCtx(CtxType::Interrupt)`。
+10. K/idle 不新增独立任务种类（逻辑角色由登记表达）；K 创建时是空业务 Future 的 `Coroutine`，不要求初始 `Running`；登记由调度器校验后设为 `Running`；K 使用独立内核栈，首次 trap 后使用 `StackCtx(CtxType::Interrupt)`；K 的 `dealloc` 不释放槽位。
 11. `TaskInner::new_user`/`utrap_frame` 的用户任务路径在 A5 前保留但不得进入内核 vtable；B1 列出所有调用点，O5 清理。
 
 ## 验证
@@ -282,7 +283,7 @@ Q-012 的补充：[A3](a3-trap-k-handler.md) 的专用内核服务派发任务�
 | 提前唤醒 | 任务 `Running` 时调度器 waker 唤醒 | 调度器置 `Yield`；OS 不重复入队 |
 | 阻塞唤醒 | 任务 `Blocked` 时调度器 waker 唤醒 | 调度器置 `Ready` 并入队一次 |
 | 上下文类型 | 内核线程/协程/trap、K、idle | `Thread`/`Coroutine`/`Trap`；`utrap_frame` 不参与 |
-| K 上下文 | K 保存/恢复 | 使用 `StackCtx(CtxType::Interrupt)`；`TrapInfo::from_task` 可读 |
+| K 上下文 | K 创建、首次 trap 与恢复 | 创建时 `Coroutine`/无已保存上下文；首次 trap 后使用 `StackCtx(CtxType::Interrupt)`；`TrapInfo::from_task` 可读 |
 | 用户任务边界 | 内核 vtable 调用点 | 不接收用户任务；用户任务在 A5 |
 | priority | 不同的 `sched_status.priority`，包括超出 0–15 的值 | 高于 15 时按 15 处理，低于 0 时按 0 处理；K/idle 为最低 |
 | wake data | 接收方写 `u64`，任务读取 | 单次原子写可见；无撕裂 |
@@ -297,7 +298,7 @@ Q-012 的补充：[A3](a3-trap-k-handler.md) 的专用内核服务派发任务�
 1. **状态锁调用点审计**：O1 已让调度器接口使用不可重入锁并让等待/定时/线程路径不再写状态；旧用户任务信号、executor 退出和异步 syscall 路径仍保留旧状态操作，留待 A5，不能继续外推到新路径。
 2. **Waker 生命周期**：OS 等待队列/定时器保存的 Waker 指向调度器任务；任务退出/队列销毁前必须注销，避免悬垂唤醒；同一阻塞周期只支持一个 Waker。
 3. **旧 `taskctx::wakeup_task` 调用点**：`signal.rs` 等仍有直接调用；A5 前必须区分内核任务/用户任务，不能继续用旧状态机。
-4. **K 的 TCB/栈**：K 使用独立内核栈和 `StackCtx`；A3 决定构造器和生命周期，`run_shadow_task` 的 `current_stack` 交接要单独验证。
+4. **K 的 TCB/栈**：K 以空业务 Future 的普通任务创建（初始 `Coroutine`）；首次 trap 后使用独立内核栈和 `StackCtx`；不要求初始 `Running`，登记后由调度器设置；A3 决定构造器和生命周期，`run_shadow_task` 的 `current_stack` 交接要单独验证。
 5. **`sstatus.SPP`**：O1 的 `restore_trap_context` 已按 `sstatus.SPP` 选择 `preempt_return`/`user_return`；K 的用户 trap 帧来源和真实恢复仍由 A3/C8 验证。
 6. **旧用户任务路径**：`TaskInner::new_user`/`utrap_frame` 在 A5 前仍可能存在；B1 要逐个检查内核 vtable 调用点，避免误恢复。
 7. **`thread_stack` 的栈移交**：O1 只保留现有接口实现以完成编译；从 `StackCtx` 取出 `kstack` 并以裸指针交给调度器的语义尚未审定。C4/C8 需要确认该指针代表哪个对象、谁负责回收、是否允许再次调用；不能用本组的编译通过替代。

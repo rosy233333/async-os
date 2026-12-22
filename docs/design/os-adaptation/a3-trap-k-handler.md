@@ -21,6 +21,8 @@ applies_to:
 > **12/21 C6 核对（历史）**：合作者 `4f71a0d6` 已提供 C6 的 `register_shadow_task`、`current_shadow_task`、`TrapItem { trap_info, task, is_shadow }`、内核私有 K 槽和 `run_shadow_task` 路径，代码见 [C6 记录](https://github.com/lou-xia/vsched2/blob/4f71a0d67b376ff8803f875f16a9b29de98b5f22/doc/plans/0003-scheduler-refactor/c6-shadow-task.md)。当时普通 trap 仍被 C6 门禁拒绝，C7 handler/`complete_trap` 和 C8 选择循环未实现；C6 的栈交接问题 R-002 暂缓到 C8，R-006 也明确不能把 K 局部验证当作 trap 可运行。C6 的 39 项主机测试不覆盖真实硬件保存/恢复。
 >
 > **12/22 C7 核对**：合作者 main `5cad8c6` 已实现 C7（[C7 记录](https://github.com/lou-xia/vsched2/blob/5cad8c6d29f08d29175dc2ebd86ac00e6cacf356/doc/plans/0003-scheduler-refactor/c7-trap-handler.md)）：`register_trap_handler`、固定 `trap_handler(_reserved)`、`complete_trap`，删除 `new_handler`；`TrapInfo` vtable 从 4 项变为 3 项。C7 记录报告 49 项主机测试、四核编译通过；普通 trap 仍受 C8/R-002 门禁，未打 `sched-api-*` tag。C7 的 `handle_item` 只消费 `handle` 的返回值并在返回后立即 `dealloc`，不要求子服务任务在返回时已经存在；Q-012 的延迟创建方案与该实现兼容。OS B-API 已切换为 C7，1/4 核重生成与编译结果见 [B4](../../analysis/os-adaptation/kernel-task/b4-validation.md)。
+>
+> **12/22 审阅补充（K 初始上下文）**：K 创建时不要求已经保存 Trap 上下文；按普通内核任务构造空业务 Future，初始 `context_type = Coroutine`，不要求初始状态为 `Running`（只要求未 `Exited`）。`register_shadow_task` 成功后由调度模块把它设为 `Running`。当前已固定 C7 `5cad8c6` 的 `register_shadow_task` 仍检查 `ContextType::Trap`；合作者本地已删除该检查但尚未上传，OS 不为该检查增加 `context_type` 特判，等新提交到达后再更新 B-API。
 
 ## 问题/目标/非目标
 
@@ -82,11 +84,11 @@ C6 及之前的 `trap_handler(scheduler)` 仍接收 `Scheduler` 指针；C7 `5ca
 
 | 项 | 设计 |
 |---|---|
-| 任务种类 | 不新增 `Shadow` 变体；K 只是逻辑角色：普通内核 `TaskInner` + per-CPU 登记 + 独立内核栈。`is_kernel = true`；有 `StackCtx` 时 `context_type = Trap` |
+| 任务种类 | 不新增 `Shadow` 变体；K 只是逻辑角色：普通内核 `TaskInner` + per-CPU 登记 + 独立内核栈。`is_kernel = true`；以空业务 Future 创建时为 `Coroutine`，用户 trap 保存到 K 后为 `Trap` |
 | 数量/存储 | 每 CPU 一个；内核私有 per-CPU 数组，不放入 VVAR、不进入就绪/阻塞队列 |
 | 内核栈 | 独立内核栈，跨多轮 trap 复用；不覆盖调度器栈和 idle 的 Trap 上下文持有的栈 |
-| Future | 不需要业务 Future；用占位 Future 或专用的“无 Future”构造，不参与 `poll` |
-| 状态 | 初始 `Running`（逻辑上“无 K”）；用户 trap 后 `Blocked`；handler 完成 `Ready`；`run_shadow_task` 恢复时 `Running` |
+| Future | 可以有一个空的业务 Future（占位），不参与 `poll` |
+| 状态 | 创建/登记前不要求 `Running`，只要求不为 `Exited`；`register_shadow_task` 成功后由调度模块设为 `Running`（逻辑上“无 K”）；用户 trap 后 `Blocked`；handler 完成 `Ready`；`run_shadow_task` 恢复时 `Running` |
 | pid | 用户 trap 时设为被中断用户任务 U 的 pid；恢复后保留最后值或清 0 |
 | 优先级 | `LOWEST_PRIORITY`；K 不贡献优先级、不进入就绪队列 |
 | 生命周期 | 与 CPU 同生命周期，不调用 `dealloc`；地址空间由 `kschedule` 在 K `Ready` 分支切换 |
@@ -108,6 +110,7 @@ async-os 中协程与线程是平级的，且可以互相转化：协程可以�
 
 - C7 `5cad8c6` 的 handler 入口 `trap_handler(_reserved)` 是**同步函数**；队列空时由它内部的 `next_or_wait` + `resched` 等待，不使用 `block_async`/`block_poll`，入口直到 CPU 停止才返回；
 - async-os 当前只有 Future 创建入口，可用 `async move { trap_handler(core::ptr::null()) }` 包装该同步函数并交给现有协程构造器；C7 接受初始 `Coroutine`，第一次 poll 进入同步循环，队列空时 `resched` 由 OS 保存为 `Thread`，以后恢复的是该函数栈，不重新 poll 同一个 Future（C7-10）；
+- 创建 handler 的初始化路径是同步函数，可以用本模块的 `block_on` 调用异步任务创建入口；handler 的初始中断状态应设为关中断，恢复协程时按其保存的中断状态恢复，不把“恢复”解释为强制开中断；
 - 如系统提供线程构造入口，也可以 `Thread` 直接进入同一同步函数；C7 接受 `Thread` 或 `Coroutine`，拒绝初始 `Trap`。不新增线程构造器不是接口前提，而是 async-os 当前入口的约束；
 - idle 用 `async move { idle_entry() }` 创建，不要求独立内核栈（A4）；
 - 子服务任务按 trap 处理逻辑选择协程或线程；同一套 `TaskInner`/调度入口，不新增 `Shadow` 种类。
@@ -119,6 +122,7 @@ async-os 中协程与线程是平级的，且可以互相转化：协程可以�
 - **运行**：C7 的 handler 循环消费**其登记 CPU 的** `TrapWaitQueue`，队列归属按任务身份查得，不按 handler 运行时所在 CPU 重新绑定；队列空时在内部准备等待并 `resched`，不切换 vspace，不做耗时/阻塞业务。C7 记录要求处理期间保持关中断；运行中的 handler 不修改 pid。
 - **简单 trap**：`handle(task, is_shadow)` 返回 `0` 表示未委派、处理成功；C7 在 `handle` 返回后立即 `dealloc` 请求，再由 handler 调用 `complete_trap` 发布原任务。
 - **委派**：耗时、可能阻塞或目标 vspace 不同，调用 `TrapInfo::handle(task, is_shadow)`；`handle` 只复制委派请求、放入全局请求队列并返回 `1`，由专用服务派发任务随后创建子服务任务；handler 不唤醒原任务；子服务任务完成后调用 `complete_trap(task, is_shadow)` 发布（Q-002/Q-075/Q-078/Q-012）。
+- **当前 O3 委派策略（12/22 审阅）**：在后续分析完成前，所有 trap 请求都交给子服务任务，handler 不内联处理；`0` 路径保留为接口能力。未来工作：分析当前系统 syscall 处理流程哪些实际不会阻塞；实际不阻塞的保留现有 `block_on` 实现，会阻塞的继续交给子服务任务。
 - **优先级**：建议 `HIGHEST_PRIORITY`（0），保证 trap 及时处理；它是内核任务，不参与用户进程优先级合并；C7 登记时校验全局优先级范围。
 - **pid/vspace**：初始 pid=0；C7 只在 handler 处于 `Blocked` 并唤醒它时把 pid 设置为当前 K 的 vspace；handler 运行中不切换 vspace，也不修改正在运行 handler 的 pid。
 
@@ -213,6 +217,7 @@ Q-012 的背景是：`TrapInfo::handle` 在 handler 内被调用，handler 运�
 - `handle(task, is_shadow)`：简单情况内联并返回 `0`；委派时把 `TrapFrame`、原任务指针、`is_shadow` 复制到请求槽并交给服务派发任务，**不复用** `self` 的 Box，返回 `1`；入队前失败返回 `-1`。
 - `dealloc`：由 vsched2 在每个 `from_task` 实例上调用一次；如果 `handle` 已复制数据，`dealloc` 只释放 Box，不再影响请求、派发任务或子服务任务。
 - 不把 `TrapInfo` 指针传给请求队列、派发任务或子服务任务；避免 handler 返回后 vsched2 释放 TrapInfo 导致悬垂。
+- **现场写回（Q-015，已决定）**：请求槽保留 `TrapFrame` 副本（同时覆盖 `task=None` 的外部中断），任务指针仍用于目标 pid 和 `complete_trap`。任务存在时，handler/子服务任务通过任务指针定位 K/内核任务保存的权威 `TrapFrame`，并在 `complete_trap` 前用 OS 内部的现场写回接口更新它；该接口必须保留 `StackCtx`/栈所有权，不能调用会换入当前栈的 `set_stack_ctx`。
 
 ## 规则与不变量
 
@@ -300,6 +305,7 @@ Q-012 的背景是：`TrapInfo::handle` 在 handler 内被调用，handler 运�
 | `TrapInfo::complete_trap` | 无 | 子服务任务调用 `complete_trap(task, is_shadow) -> bool`；K 只置 `Ready`、不入队，普通内核任务置 `Ready` 并入队；重复/已退出返回 `false`（Q-078） | OS 不直接置 K 状态；发布所有权转移 |
 | `TrapInfo::from_task` | 读 `taskctx::Task::trap_frame` | 语义不变；传入 K 或内核任务 | K 是内核任务，不需要特殊分支 |
 | `TrapInfo::dealloc` | 释放 Box | 语义不变；`handle` 委派时复制到请求槽，不引用 `self` | 避免 handler 返回后悬垂 |
+| trap 现场写回 | 旧处理函数直接读写任务的 `utrap_frame`/`StackCtx` | 请求槽保留 `TrapFrame` 副本；任务存在时在 `complete_trap` 前通过任务指针和内部写回接口更新权威现场，`task=None` 继续用副本 | 请求副本与 C8 恢复的保存现场不同；写回不能使用会换入当前栈的 `set_stack_ctx`（Q-015） |
 | OS 任务构造 | 只有协程构造 | 现有协程创建函数 + `async move` 包装普通函数入口；不新增线程构造器 | 协程/线程平级；handler/派发任务/子服务任务都适用 async 包装 |
 | 子服务任务创建位置 | 由 `TrapInfo::handle` 内部创建 | handler 只复制请求入队；专用服务派发任务创建子服务任务 | 创建路径可能阻塞，不能进入 IRQ 关闭的 handler（Q-012） |
 | 服务派发等待 | 无 | OS 创建一个全局派发任务和请求队列，并用调度器阻塞队列等待；多个 handler 唤醒同一阻塞队列 | 多个 handler 可共同通知一个消费者；不新增 vsched2 API（Q-012） |
@@ -307,7 +313,7 @@ Q-012 的背景是：`TrapInfo::handle` 在 handler 内被调用，handler 运�
 | `TrapItem.is_shadow` | 无 | vsched2 内部标记 | handler 判断 K 与普通内核任务 |
 
 ## 未决 Q 与风险
-Q-001/Q-002/Q-007/Q-010/Q-012 已关闭。A3 已于 2026-12-22 通过组评审；以下是实现风险和运行验证边界，C8/B-RUN 尚未完成。
+Q-001/Q-002/Q-007/Q-010/Q-012/Q-015 已关闭。A3 已于 2026-12-22 通过组评审；以下是实现风险和运行验证边界，C8/B-RUN 尚未完成。
 
 | 风险 | 内容 | 影响 |
 |---|---|---|
