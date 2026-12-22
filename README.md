@@ -1,7 +1,7 @@
 ## 当前临时构建安排
 
 当前固定提交是 [`scripts/vdso-pins.env`](scripts/vdso-pins.env) 中的
-`VSCHED2_COMMIT`（当前为 `4f71a0d6`）。本机 `../vsched2` 目前是 `99cb356`，
+`VSCHED2_COMMIT`（当前为 C7 `5cad8c6`，尚无 `sched-api-*` tag）。本机 `../vsched2` 目前是 `99cb356`，
 不是这一提交，因此暂时把合作者该提交的干净检出放在
 `target/vdso-inputs/vsched2`（位于被 Git 忽略的 `target/` 下）。
 
@@ -22,15 +22,16 @@ git -C target/vdso-inputs/vsched2 fetch --depth 1 origin "$commit"
 git -C target/vdso-inputs/vsched2 checkout FETCH_HEAD
 ```
 
-出现以下任一变化时，本临时安排取消，并更新本节：
+出现以下任一变化时，先更新本节并重新取得对应检出/生成物：
 
-- 合作者的 vsched2 修改合入主线并同步到本地，本地检出能满足本轮的固定版本要求；
-- vsched2 的适配版本被修改（更新 [`scripts/vdso-pins.env`](scripts/vdso-pins.env)
-  中的 `VSCHED2_COMMIT`），需要重新准备对应检出和生成物。
+- 固定版本变化（更新 [`scripts/vdso-pins.env`](scripts/vdso-pins.env) 中的
+  `VSCHED2_COMMIT`）：本临时安排继续为新版本服务，刷新 `target/vdso-inputs/vsched2`
+  的检出并重新生成；未完成前不得使用旧检出或旧生成物；
+- 合作者的 vsched2 修改合入主线并同步到本地，本地默认检出能满足当前固定版本要求：
+  此时取消临时安排，并从构建命令中移除 `VSCHED2_DIR=target/vdso-inputs/vsched2`。
 
-取消时，从构建命令中移除 `VSCHED2_DIR=target/vdso-inputs/vsched2`，改用常规的固定版本
-检出（默认 `../vsched2`，也可用 `VSCHED2_DIR=<path>` 指定，必须与
-`VSCHED2_COMMIT` 一致）；如果适配版本已经变化，还需要重新生成并校验生成物。
+取消时改用常规的固定版本检出（默认 `../vsched2`，也可用 `VSCHED2_DIR=<path>`
+指定，必须与 `VSCHED2_COMMIT` 一致）；固定版本变化时仍须重新生成并校验生成物。
 
 ## 运行命令
 

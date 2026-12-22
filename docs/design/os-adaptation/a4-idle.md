@@ -1,5 +1,5 @@
 ---
-status: draft
+status: decided
 applies_to:
   - modules/trampoline/src/vsched2
   - modules/trampoline/src/init_api.rs
@@ -15,10 +15,14 @@ applies_to:
 > **依据**：vsched2 设计基线 `merge-18` / `5e50625`；接口补充至 `bd6acc9` / tag `context-and-stack-model`（[Q-072–Q-078](../../../../vsched2/doc/questions.md)；协程/栈语义见 [task-model#任务上下文](../../../../vsched2/doc/design/task-model/design.md#任务上下文)）。其中 [Q-071](../../../../vsched2/doc/questions.md) 在 `5e50625` 将 `TrapWaitQueue` 移出 `Scheduler`；Q-063/Q-069 确定 idle 由 OS 创建/登记、只在内核设置；Q-074 确定 idle 入口。
 
 > **必读**：先读 [coroutine-model.md](coroutine-model.md)。本项目的协程与一般协程不同（平级上下文、栈所有权转移、函数入口可 async 包装）；按一般协程假设会写错栈和上下文。
+>
+> **12/22 C7 核对**：C7 `5cad8c6` 已删除 `TrapInfo::new_handler`，并把 `kernel_init_main/secondary` 的 `SCHEDULER_WAIT_CONTEXT` 槽设为空；C9 登记 idle 之前旧等待路径明确拒绝运行。A4 的目标不变，C9 尚未实现，O4 未开始。
+>
+> **评审**：A4 已于 2026-12-22 通过组评审并标为 `decided`；C9 idle 入口仍未实现，本文是 O4 的实施输入。
 
 ## 问题/目标/非目标
 
-**问题**：当前 OS 没有 idle 任务。vsched2 用 `SCHEDULER_WAIT_CONTEXT` 作为“没有可运行任务时”的上下文容器，并在 `kernel_init_main/secondary` 里通过 `new_handler` 动态创建它；目标删除等待上下文，改由 OS 创建、调度器管理的 per-CPU idle 任务在无工作时执行 `wfi`。如果没有 idle，最后一个任务阻塞后 CPU 要么忙等，要么在错误的内核栈上进入 WFI。
+**问题**：当前 OS 没有 idle 任务。C6 及之前 vsched2 用 `SCHEDULER_WAIT_CONTEXT` 作为“没有可运行任务时”的上下文容器，并在 `kernel_init_main/secondary` 里通过 `new_handler` 动态创建它；C7 已删除该工厂，但旧等待槽在 C9 idle 接入前为空且旧等待路径被拒绝。目标删除等待上下文，改由 OS 创建、调度器管理的 per-CPU idle 任务在无工作时执行 `wfi`。如果没有 idle，最后一个任务阻塞后 CPU 要么忙等，要么在错误的内核栈上进入 WFI。
 
 **目标**：
 
@@ -41,8 +45,8 @@ applies_to:
 
 | 位置 | 事实 |
 |---|---|
-| `../vsched2/src/api.rs:46-49`、`:90-94` | `kernel_init_main/secondary` 用 `TrapInfoVirtImpl::new_handler(null)` 创建 `SCHEDULER_WAIT_CONTEXT`；目标删除 |
-| `../vsched2/src/main_loop.rs:441-449` | 旧实现用 `SCHEDULER_WAIT_CONTEXT` + `IS_SLEEPING` 等待可运行任务 |
+| `../vsched2/src/api.rs:46-49`、`:90-94` | C6 及之前在 `kernel_init_main/secondary` 用 `TrapInfoVirtImpl::new_handler(null)` 创建 `SCHEDULER_WAIT_CONTEXT`；C7 `5cad8c6` 删除 `new_handler` 并把槽设为空，目标仍是在 C9 用 idle 替代 |
+| `../vsched2/src/main_loop.rs:441-449` | 旧实现用 `SCHEDULER_WAIT_CONTEXT` + `IS_SLEEPING` 等待可运行任务；C7 之后旧等待路径在没有 idle 时拒绝运行 |
 | `modules/trampoline/src/vsched2/mod.rs:703-719` | `init_vsched2` 只创建 init stack/task，没有 idle 任务或 `register_idle_task` |
 | `modules/trampoline/src/vsched2/mod.rs:721-729` | 次核只创建 init stack/task，没有 per-CPU idle |
 | `modules/taskctx/src/task.rs:212-297` | `TaskInner::new`/`new_user` 都围绕 Future；没有 idle/kthread 构造 |

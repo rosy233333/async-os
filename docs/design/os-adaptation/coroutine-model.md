@@ -67,7 +67,7 @@ let task = new_ktask(
 ```
 
 - `idle_entry()` 是 `fn() -> !` 的 `wfi` 循环。按任务模型，若系统有同步创建入口，同步入口的初始上下文是 `Thread`；async-os 只有 Future 创建入口，因此包进 `async move` 后初始上下文为 `Coroutine`。两种都不要求独立内核栈。
-- `trap_handler` 同样可以包成 async 块，内部使用 vsched2 的协程式阻塞接口（`block_async`/`block_poll`）；不需要为了 handler 新增线程构造器。
+- C7 的 `trap_handler` 入口是同步函数，队列空时在内部用 `resched` 等待；可以包成 async 块交给现有协程构造器，初始为 `Coroutine`，第一次 poll 进入同步循环，等待时由 OS 保存为 `Thread`。它不使用 `block_async`/`block_poll`；不需要为了 handler 新增线程构造器。
 - 如果包装后的函数内部调用**线程**阻塞/让权接口，任务会保存 `Thread` 上下文并转移栈所有权；这也是允许的上下文转化，不是错误。
 - 普通函数入口包进 async 后，函数内部的等待必须使用协程式接口，不能忙等或直接占用调度器栈无限自旋；`idle_entry` 的 `wfi` 是例外，因为它就是 idle 的执行流，被中断时现场会保存为 `Trap`。
 

@@ -14,7 +14,7 @@ applies_to:
 
 # B1：内核任务组的路径映射（O0/O1）
 
-> 范围：A1、A2、A7 形成的内核任务组，对应 O0/O1。A3–A6 的 B 文档由 trap/idle 组和用户边界另补，不在本文。基线：async-os 代码 `c8653c3`、当前文档 `439ad01`；vsched2 B-API `4f71a0d6`；vDSO 模板 `dca791d9`。A1/A2/A7 已于 2026-12-21 通过组评审，O0/O1 已按 C0 实施；本文保留实施前路径基线，结果见 [B4](b4-validation.md)。
+> 范围：A1、A2、A7 形成的内核任务组，对应 O0/O1。A3–A6 的 B 文档由 trap/idle 组和用户边界另补，不在本文。基线：async-os 代码 `c8653c3`、当前文档 `439ad01`；vsched2 B-API `4f71a0d6`；vDSO 模板 `dca791d9`。A1/A2/A7 已于 2026-12-21 通过组评审，O0/O1 已按 C0 实施；本文保留实施前路径基线，结果见 [B4](b4-validation.md)。C7 B-API 切换后的记录见 B4，本文不重写 O0/O1 的 C6 分析。
 
 ## 入口链
 

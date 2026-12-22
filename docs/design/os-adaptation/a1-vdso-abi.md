@@ -14,6 +14,8 @@ applies_to:
 > 目标设计，不是现状。`Task`/`Context`/`TrapInfo`/`Irq` 的签名以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 为准；本文只决定 OS 侧如何生成、初始化、校验和映射。设计基线为 vsched2 `merge-18`/`5e50625`；接口补充至 `bd6acc9`（task-model/栈状态）。Q-006 已关闭：采用独立生成脚本，在 `cargo build` 之前生成，`vdso/build.rs` 只校验。
 >
 > **12/21 实施记录（O0）**：独立生成入口已经落地：`scripts/gen-vdso.sh` 调用 `scripts/vdso-gen`（固定 `dca791d9` 的 `build_vdso`），验证后写入 `VDSO_STAMP`；`vdso/build.rs` 只校验，不再生成。以 `4f71a0d6`、模板 `dca791d9`、工具链 `nightly-2026-05-26` 生成并核对：`.so` 导出 53 个符号、8 个 vtable、43 个函数，两个 Cargo 根的 helper 分别解析为固定 git rev 与模板本地 path。`CPU_NUM=1` 时实测 `VvarData` 为 115752 B（29 页），`CPU_NUM=4` 时为 121968 B（30 页）；脚本拒绝未固定的 vsched2 检出。干净生成的 wrapper 传递依赖由 `scripts/vdso-wrapper.lock` 固定（当前 `x86_64=0.15.4`），删除 `vdso_output` 后重新生成通过。详细命令与边界见 [B4](../../analysis/os-adaptation/b4-validation.md)。
+>
+> **12/22 C7 B-API 切换**：合作者 main `5cad8c6` 已实现固定 handler 登记、`trap_handler`、`complete_trap`，删除 `TrapInfo::new_handler`；`TrapInfo` vtable 从 4 项变为 3 项。C7 记录报告 49 项主机测试和四核编译通过，普通 trap 仍等 C8，尚无 `sched-api-*` tag。B-API 已固定到 C7；删除 `vdso_output` 后以 C7 干净重生成，得到 55 个导出、8 个 vtable、45 个函数，CPU_NUM=1/4 的 VVAR 为 115752 B/29 页与 121968 B/30 页，`coroutine_test`/`thread_test` 在 1/4 核下完成编译。OS 的 `TrapInfo` 实现已删除 `new_handler`；C7 仍不是 S0。
 
 ## 问题/目标/非目标
 
@@ -54,7 +56,7 @@ applies_to:
 | `modules/executor/src/loader.rs:105-107` | 用户进程的 auxv 写入 `AT_SYSINFO_EHDR = vdso_base`，可作为用户侧取得 vDSO 基址的来源 |
 | `modules/executor/src/executor.rs:453` | 内核在进程创建时调用 `process_init`，传入地址空间 |
 
-O0 前的结论：生成物与目标接口已经不一致：合作者 `4f71a0d6` 已有 `set_action`/`state_lock_*`/`poll(cx)`/`context_type`，以及 C6 的 K 登记/查询接口，当时的 `vdso_output` 仍是旧 wrapper。O0 已按批准的 B-API 固定 SHA 重新生成，但还不是 S0；`Context`/`TrapInfo`/handler/idle 的入口仍会被 C7–C9 改变，因此 O0 会在这些接口上重复执行，不能一次生成后长期沿用。
+O0 前的结论：生成物与目标接口已经不一致：合作者 `4f71a0d6` 已有 `set_action`/`state_lock_*`/`poll(cx)`/`context_type`，以及 C6 的 K 登记/查询接口，当时的 `vdso_output` 仍是旧 wrapper。O0 已按批准的 B-API 固定 SHA 重新生成，但还不是 S0；`Context`/`TrapInfo`/handler/idle 的入口还会被后续 C 切片改变，因此 O0 会在这些接口上重复执行，不能一次生成后长期沿用。C7 `5cad8c6` 已改变 `TrapInfo` vtable 和 handler 导出，O0 已按 C7 再次生成并完成 1/4 核编译（见上）；C8/C9 改变其它入口时仍需再生成。
 
 ## 模型
 
@@ -193,7 +195,7 @@ gen-vdso.sh (pin + CPU_NUM/SMP)
 |---|---|---|
 | 单轮生效 | 生成后只跑一次 cargo，使用的就是新 wrapper/.so | 删除 `vdso_output`，运行 `scripts/gen-vdso.sh`，再跑一次 `make`；确认 `libvsched2`/`vdso` 被重新编译、vtable 参数与 `interface.rs` 一致 |
 | 生成可重复 | 从 pin 的 commit 可重复生成 | 重复运行脚本，stamp/符号表不变 |
-| 符号/vtable 与当前 pin 对齐（O0） | 生成物和当前固定接口逐项一致；C6 pin 仍有 `new_handler`/`into_user_context`，C7–C9 新增的 `register_trap_handler`/`complete_trap` 等尚未出现，按实际 pin 记录，不能按终版清单误判 | 对照固定提交的 `src/interface.rs`、`vdso_version.map`、`api.rs` 的参数个数 |
+| 符号/vtable 与当前 pin 对齐（O0） | 生成物和当前固定接口逐项一致；C7 pin 的 `TrapInfo` 为 3 项，已删除 `new_handler`，已有 `register_trap_handler`/`complete_trap` 等；C8/C9 的其它入口尚未出现，按实际 pin 记录，不能按终版清单误判 | 对照固定提交的 `src/interface.rs`、`vdso_version.map`、`api.rs` 的参数个数 |
 | 符号/vtable 终版移除 | C10 终版不再有 `is_coroutine`/`restore_context`/`match_set_state`/`new_handler`/`into_user_context`；有 `Irq`/`raw_uschedule`/`register_*`/`current_shadow_task`/`complete_trap`/`current_task_waker`/`park_current` | C7/C8 接入后的对应同步点再检查，不能用未到的终版要求阻塞当前 B-API |
 | 无脚本构建 | 避免静默使用旧产物 | 删除/改 stamp 后直接 `cargo build -p trampoline`，build.rs 必须失败并提示运行生成脚本 |
 | 内核初始化 | 所有内核 vtable 非空，启动到第一个任务 | `SMP=1 CPU_NUM=1 make run A=apps/coroutine_test` |
@@ -204,7 +206,7 @@ gen-vdso.sh (pin + CPU_NUM/SMP)
 
 ## 未决/风险
 
-1. **vsched2 代码与接口基线**：O0 以 C6 `4f71a0d6` 生成并通过当前接口核对，但没有接口 tag，不能记作 S0；C7–C9 改变 `Context`/`TrapInfo`/handler/idle 入口时需再生成。
+1. **vsched2 代码与接口基线**：O0 以 C6 `4f71a0d6` 生成并通过接口核对，又按 C7 `5cad8c6` 重新生成并通过 1/4 核编译；两者都没有接口 tag，不能记作 S0。C8/C9 改变其它入口时还要继续重新生成。
 2. **生成器写绝对路径**：O0 已由脚本把两个生成项目的 `path` 改写为相对路径，并由 `verify-vdso.py` 检查，不再留下绝对依赖。
 3. **`vdso_output` 被忽略**：O0 已把生成脚本设为 Makefile 前置；产物缺失或 stamp 不匹配时 `vdso/build.rs` 报错，不会静默使用旧产物。
 4. **工具链固定**：OS 的 `rust-toolchain.toml`、生成的 `.so` 和生成工具统一使用 `nightly-2026-05-26`；合作者独立测试记录的 `nightly-2025-12-12` 不是 OS 产物的工具链基线。工具链升级要单独验证。

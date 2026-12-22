@@ -5,6 +5,8 @@
 > **基线提醒**：本目录三篇分析基于 async-os `b3bd9c2`（代码自 `40ba018` 起未变）和 vsched2 阶段 B 初稿。vsched2 已关闭 C0（设计基线 `merge-18`/`5e50625`；接口补充至 `bd6acc9` / tag `context-and-stack-model`，Q-072–Q-078（Q-076 仍 open）），接口以 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 为准。文中与契约冲突的表述（如 `trap_entry` 新增参数、idle 由 OS 自己写 `wfi` 循环）不再作为结论；阶段 A 的当前设计见 [适配设计索引](../../design/os-adaptation/README.md)，B1–B4 已按下表产出，旧三篇只作初步材料。
 
 > **阶段 B 进展（2026-12-21）**：内核任务组（O0/O1）的 B1–B4 已产出并评审通过（`reviewed`），基线为 async-os 代码 `c8653c3`、vsched2 `4f71a0d6`、模板 `dca791d9`。O0/O1 已按 C0 实施，生成/符号/helper/VVAR 核对和 1/4 核 B-API 编译通过；运行部分等 C8，记录见 [B4](b4-validation.md)。三篇旧分析仍只作初步材料，不替代 B1–B4；A1/A2/A7 已按组转为 `decided`。
+>
+> **12/22 C7 B-API 与组评审**：B-API 已由 C6 切换到 C7 `5cad8c6`，O0/O1 在 C7 上完成 1/4 核重生成/编译，记录见 [B4](b4-validation.md)；A3/A4 已通过组评审并转 `decided`。B1–B4 仍是内核任务组的 C6 基线材料；trap/idle 组的 B 文档随后补。
 
 ## 基线
 

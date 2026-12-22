@@ -13,7 +13,7 @@ applies_to:
 
 # B4：内核任务组的验证映射（O0/O1）
 
-> 测试场景和通过标准以 [A7](../../design/os-adaptation/a7-test-build.md) 为准；本文只把 [B1](b1-path-mapping.md) 的差异编号映射到测试，不再定义第二套验收。2026-12-21 已执行 O0/O1 的生成与 B-API 编译；B-RUN 及依赖 C7/C8/C9 的运行场景未执行。
+> 测试场景和通过标准以 [A7](../../design/os-adaptation/a7-test-build.md) 为准；本文只把 [B1](b1-path-mapping.md) 的差异编号映射到测试，不再定义第二套验收。2026-12-21 已执行 O0/O1 在 C6 上的生成与 B-API 编译；2026-12-22 已按 C7 重新生成并通过 1/4 核 B-API 编译（见文末 C7 记录）。B-RUN 及依赖 C8/C9 的运行场景未执行。
 
 ## 差异到测试的映射
 
@@ -31,9 +31,10 @@ applies_to:
 
 ## 构建与运行命令
 
-`VSCHED2_DIR` 必须指向固定 `4f71a0d6` 的干净检出；本机核对时使用
-`target/vdso-inputs/vsched2`（从合作者仓库取出的该提交）。默认的 `../vsched2`
-当前是离线镜像 `99cb356`，脚本会拒绝它。模板固定使用相邻的
+下面命令块保留 O0/O1 在 C6 `4f71a0d6` 时的验证命令；当前 B-API 已固定为 C7
+`5cad8c6`，其生成/编译记录见文末。两种情况下 `VSCHED2_DIR` 都必须指向对应 pin
+的干净检出；本机核对时使用 `target/vdso-inputs/vsched2`（当前已切至 C7 提交）。
+默认的 `../vsched2` 当前是离线镜像 `99cb356`，脚本会拒绝它。模板固定使用相邻的
 `../vdso_crate_template@dca791d9`。
 
 ```text
@@ -93,3 +94,19 @@ make 时，仍需在 Cargo 编译依赖前同时提供 `SMP` 和 `CPU_NUM`。
 - 用户来源 trap、用户任务库、跨进程接收队列和用户态调度器；分别属于 O5/O6 及后续验证。
 - 状态锁的跨核自旋/同核嵌套区分已按持有者 CPU token 实现并通过编译核对，但真实多核竞争仍需 B-RUN 测例验证；不能只用代码审查代替。
 - 旧二进制和历史测例不是新接口的证据（A7/Q-009）。
+
+## C7 B-API 切换记录（2026-12-22）
+
+本节记录将 B-API 从 C6 `4f71a0d6` 切换到 C7 `5cad8c6` 的接口与编译结果；不包含
+O2/O3 的 K、handler 注册、子服务任务或运行时实现。
+
+| 检查 | 执行/证据 | 结果 |
+|---|---|---|
+| 固定输入 | `scripts/vdso-pins.env` 更新为 C7 `5cad8c6`；模板/vDSO 工具链仍为 `dca791d9`/`nightly-2026-05-26` | C7 无 `sched-api-*` tag；只能记为 B-API，不是 S0 |
+| 接口核对 | 对照 C7 `interface.rs`/`api.rs`：`TrapInfo` vtable 由 4 项变为 3 项，`new_handler` 删除，新增 `register_trap_handler`/`complete_trap` | 生成物 55 个导出、8 个 vtable、45 个函数；`TrapInfo` 为 `from_task`/`handle`/`dealloc` |
+| 干净生成 | 删除整个 `vdso_output` 后用 C7、SMP=4 执行 `scripts/gen-vdso.sh` | 通过；生成后重新核对符号、vtable、helper 和 VVAR |
+| VVAR | C7 下分别生成 SMP=1/4 | `CPU_NUM=1`：115752 B / 29 页；`CPU_NUM=4`：121968 B / 30 页 |
+| OS 适配 | 删除 OS `TrapInfo` 的 `new_handler` 实现，其余 Task/TrapInfo vtable 按 C7 生成 | `coroutine_test`/`thread_test` 在 SMP=1、4 下编译通过 |
+| 生成器宿主构建 | 从 `make` 调用生成器并切换 SMP，使 host `vdso-gen` 重建 | 发现 Makefile 导出的 RISC-V `RUSTFLAGS` 污染 host 链接；`scripts/gen-vdso.sh` 已清除 host 的 `RUSTFLAGS`/`CARGO_ENCODED_RUSTFLAGS`，SMP=1 重试通过 |
+| 未重跑项 | T01 重复生成/非法输入拒绝/日志开关组合、T02 调用样例、T03 运行部分、T04 | 不计为 C7 通过证据；C8/B-RUN 及后续轮次仍须补 |
+| 运行 | C8/B-RUN、真实 trap/handler/委派 | **未跑**；C7 的普通 trap 入口仍受 C8/R-002 门禁 |
