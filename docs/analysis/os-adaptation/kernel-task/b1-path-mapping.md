@@ -60,4 +60,4 @@ scripts/gen-vdso.sh（O0 已实现）
 
 ## 下一步
 
-本表与 [B2](b2-interface-changes.md) 的接口差异、[B3](b3-change-inventory.md) 的改动依赖、[B4](b4-validation.md) 的验证编号一起使用。A1/A2/A7、B1–B4 和 [C0](../../plans/0001-scheduler-adaptation/c0-slices.md) 已于 2026-12-21 评审通过；O0/O1 已完成生成与 B-API 编译，运行验收等 C8，记录见 [B4](b4-validation.md)。
+本表与 [B2](b2-interface-changes.md) 的接口差异、[B3](b3-change-inventory.md) 的改动依赖、[B4](b4-validation.md) 的验证编号一起使用。A1/A2/A7、B1–B4 和 [C0](../../../plans/0001-scheduler-adaptation/kernel-task/c0-slices.md) 已于 2026-12-21 评审通过；O0/O1 已完成生成与 B-API 编译，运行验收等 C8，记录见 [B4](b4-validation.md)。

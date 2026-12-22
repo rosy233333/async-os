@@ -6,13 +6,13 @@ status: decided
 
 ## 目标与范围
 
-回答“这个版本能生成、能编译，还是已经实际运行”。先评审 [A1](a1-vdso-abi.md) 的生成链，再随 A2–A4 增加真实场景；不以 mock、历史二进制或提交时间代替系统结果。完整用户运行时、IPC 和性能测试不在首版内核验收范围。本页是测试设计；O0/O1 的生成与编译记录见 [B4](../../analysis/os-adaptation/b4-validation.md)，运行测试尚未执行。
+回答“这个版本能生成、能编译，还是已经实际运行”。先评审 [A1](a1-vdso-abi.md) 的生成链，再随 A2–A4 增加真实场景；不以 mock、历史二进制或提交时间代替系统结果。完整用户运行时、IPC 和性能测试不在首版内核验收范围。本页是测试设计；O0/O1 的生成与编译记录见 [B4](../../analysis/os-adaptation/kernel-task/b4-validation.md)，运行测试尚未执行。
 
 **本周验收边界（2026-12-20）**：只验收内核来源 trap 和当前入口可独立验证的路径；用户来源 trap 与最小用户入口由用户另行负责，不列入本周计划。下文保留用户来源 trap 的后续测试设计，但不得把未运行的用户来源 trap 记为本轮通过。
 
 **O0/O1 执行记录（12/21）**：`scripts/gen-vdso.sh` 已实现并由 Makefile 在 cargo 前调用，`vdso/build.rs` 只校验 stamp/产物；`CPU_NUM` 与 `SMP` 由 Makefile 成对传入。模板 PR #16 合入 `dca791d9`，调度器固定 `4f71a0d6`。O0 已通过符号/vtable/helper/VVAR 核对，干净生成和 `CPU_NUM=1`、`CPU_NUM=4` 的 wrapper/OS 入口编译通过；wrapper 的传递依赖锁固定为 `scripts/vdso-wrapper.lock`，`thread_test` 的线程接口路径也完成编译。T01 的生成/核对部分与 T02 的 `unsafe` 签名静态检查已执行；T02 的调用样例、T03 的运行部分、T04 及后续场景因 C8/B-RUN 未提供而未跑。
 
-**C7 B-API 重生成记录（12/22）**：B-API 固定为 C7 `5cad8c6` 后，删除 `vdso_output` 的干净生成、符号/vtable/helper/VVAR 核对和 `CPU_NUM=1/4` 编译通过；`TrapInfo` vtable 为 3 项，`new_handler` 已删除。生成器宿主构建的 `RUSTFLAGS` 泄漏也已修复。T01 的 C7 生成部分通过，T02 调用样例、T03 运行部分及 T04 仍等 C8/B-RUN，详见 [B4](../../analysis/os-adaptation/b4-validation.md)。
+**C7 B-API 重生成记录（12/22）**：B-API 固定为 C7 `5cad8c6` 后，删除 `vdso_output` 的干净生成、符号/vtable/helper/VVAR 核对和 `CPU_NUM=1/4` 编译通过；`TrapInfo` vtable 为 3 项，`new_handler` 已删除。生成器宿主构建的 `RUSTFLAGS` 泄漏也已修复。T01 的 C7 生成部分通过，T02 调用样例、T03 运行部分及 T04 仍等 C8/B-RUN，详见 [B4](../../analysis/os-adaptation/kernel-task/b4-validation.md)。
 
 ## 模型与规则
 

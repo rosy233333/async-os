@@ -13,9 +13,9 @@ applies_to:
 
 # C0：内核任务组实施切片（首轮）
 
-> 本文件是 async-os 阶段 C 的首轮切片，只覆盖 O0/O1。路径与差异见 [B1](../../analysis/os-adaptation/b1-path-mapping.md)，接口见 [B2](../../analysis/os-adaptation/b2-interface-changes.md)，依赖见 [B3](../../analysis/os-adaptation/b3-change-inventory.md)，测试见 [B4](../../analysis/os-adaptation/b4-validation.md)。2026-12-21 用户确认 A1/A2/A7、B1–B4 和本切片均已评审通过，可按此开始 O0/O1 实施。
+> 本文件是 async-os 阶段 C 的首轮切片，只覆盖 O0/O1。路径与差异见 [B1](../../../analysis/os-adaptation/kernel-task/b1-path-mapping.md)，接口见 [B2](../../../analysis/os-adaptation/kernel-task/b2-interface-changes.md)，依赖见 [B3](../../../analysis/os-adaptation/kernel-task/b3-change-inventory.md)，测试见 [B4](../../../analysis/os-adaptation/kernel-task/b4-validation.md)。2026-12-21 用户确认 A1/A2/A7、B1–B4 和本切片均已评审通过，可按此开始 O0/O1 实施。
 
-**执行状态（2026-12-21）**：O0/O1 已实施，生成链、符号/vtable/helper/VVAR 核对和 1/4 核 B-API 编译通过；O0 的日志开关生成与编译也通过。运行验收、线程栈交接和后续场景仍等 C8/B-RUN，详细记录见 [B4](../../analysis/os-adaptation/b4-validation.md)。本文件的下方表格保留实施输入。
+**执行状态（2026-12-21）**：O0/O1 已实施，生成链、符号/vtable/helper/VVAR 核对和 1/4 核 B-API 编译通过；O0 的日志开关生成与编译也通过。运行验收、线程栈交接和后续场景仍等 C8/B-RUN，详细记录见 [B4](../../../analysis/os-adaptation/kernel-task/b4-validation.md)。本文件的下方表格保留实施输入。
 
 ## 门禁与交付边界
 
@@ -54,6 +54,6 @@ applies_to:
 
 ## 组完成后的状态
 
-O0/O1 已于 2026-12-21 完成 B-API 生成与编译；运行、线程栈和后续场景标记为未跑/等 C8，见 [B4](../../analysis/os-adaptation/b4-validation.md)。因此本组不声称 B-RUN 通过，也不以代码完成替代联调。
+O0/O1 已于 2026-12-21 完成 B-API 生成与编译；运行、线程栈和后续场景标记为未跑/等 C8，见 [B4](../../../analysis/os-adaptation/kernel-task/b4-validation.md)。因此本组不声称 B-RUN 通过，也不以代码完成替代联调。
 
-后续 trap/idle 组已通过 A3/A4 评审（2026-12-22）；Q-012 已按 A3 可选方向 2 关闭：handler 只入队请求，专用内核服务派发任务在 handler 外创建子服务任务。C7 实际接口已于 12/22 核对，B-API 已固定为 `5cad8c6`（无接口 tag，普通 trap 仍受 C8/R-002 门禁）；本组 B1–B4 文档与 O2/O3/O4 的 C0 条目待补；O5–O6 在各自 A/B 文档和 C0 条目具备后再排。本文件不预写它们的步骤。
+后续 trap/idle 组已通过 A3/A4 评审（2026-12-22）；Q-012 已按 A3 可选方向 2 关闭：handler 只入队请求，专用内核服务派发任务在 handler 外创建子服务任务。C7 实际接口已于 12/22 核对，B-API 已固定为 `5cad8c6`（无接口 tag，普通 trap 仍受 C8/R-002 门禁）。本组 B1–B4 草案和 [O2/O3/O4 的 C0 草案](../trap-idle/c0-slices.md) 已另起草，状态 `draft`，待评审；B3 的 D-01～D-03 待确认。O5–O6 在各自 A/B 文档和 C0 条目具备后再排。本文件不预写它们的步骤。

@@ -2,7 +2,7 @@
 
 > 本目录是 [0001 调度器适配计划](../../plans/0001-scheduler-adaptation/README.md) 阶段 A 的设计产出。目标接口/ABI 以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 为唯一来源；本文档只写 OS 侧如何实现和接入，不重复 vsched2 的设计论证。
 
-> **实施进展（2026-12-21）**：内核任务组的 O0/O1 已按 A1/A2/A7 实施，生成链、C6 vtable、Task/状态/action/IRQ 和 Waker 路径完成 B-API 编译；运行和 `thread_stack` 等 C8。详见 [B4](../../analysis/os-adaptation/b4-validation.md)。A1/A2/A7 仍为 `decided`，未把编译结果提升为完整运行通过。
+> **实施进展（2026-12-21）**：内核任务组的 O0/O1 已按 A1/A2/A7 实施，生成链、C6 vtable、Task/状态/action/IRQ 和 Waker 路径完成 B-API 编译；运行和 `thread_stack` 等 C8。详见 [B4](../../analysis/os-adaptation/kernel-task/b4-validation.md)。A1/A2/A7 仍为 `decided`，未把编译结果提升为完整运行通过。
 >
 > **12/22 C7 B-API 与评审**：合作者 main `5cad8c6` 已实现固定 handler 登记/入口和 `complete_trap`，删除 `new_handler`；`TrapInfo` vtable 从 4 项变为 3 项。B-API 已固定到 C7，O0/O1 在 C7 生成并完成 1/4 核编译（55 导出、8 vtable、45 函数）。C7 尚未打 `sched-api-*` tag，普通 trap 仍等 C8/R-002；A3/A4 已于同日通过组评审，状态为 `decided`，本组 B 文档随后补。
 

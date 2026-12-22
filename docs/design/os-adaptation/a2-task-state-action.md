@@ -26,7 +26,7 @@ applies_to:
 
 > **12/21 核对（C2/C6 接口）**：合作者 `4f71a0d6` 的 `Task` 仍包含 `thread_stack`、`set_return_value`、`set_irq_state`/`get_irq_state`。当前 OS 已有前两项和 `set_pid`，没有 IRQ 存取方法。A2 已覆盖 IRQ 状态的字段和 `usize` 语义，但没有审定 `thread_stack` 在 C4/C8 栈所有权下的返回对象和转移责任；当前实现取出 `StackCtx.kstack` 后 `Box::into_raw`，不能直接当作目标语义。C6 的 R-002 把 K/线程栈交接留到 C8；B1 已列出，O1 只保留接口实现，C8 核对。
 >
-> **12/21 实施记录（O1）**：C6 `Task` 的 20 个方法已实现；`TaskInner` 增加独立状态锁、action、wake data、IRQ state，`Task` 只做四态映射；拆分线程/trap 恢复，`TrapInfo` 完成 C6 签名适配，内核注册 `Irq`。等待队列/定时器只登记 Waker，线程让权/阻塞/退出与协程让权/退出改用调度器 API。`coroutine_test` 与 `thread_test` 在 `SMP=1`、`SMP=4` 下完成 B-API 编译；真实运行和栈交接仍等 C8。`TrapInfo::handle` 暂保留 C6 的阻塞兼容实现，旧用户任务/信号路径仍未清理；详见 [B4](../../analysis/os-adaptation/b4-validation.md)。
+> **12/21 实施记录（O1）**：C6 `Task` 的 20 个方法已实现；`TaskInner` 增加独立状态锁、action、wake data、IRQ state，`Task` 只做四态映射；拆分线程/trap 恢复，`TrapInfo` 完成 C6 签名适配，内核注册 `Irq`。等待队列/定时器只登记 Waker，线程让权/阻塞/退出与协程让权/退出改用调度器 API。`coroutine_test` 与 `thread_test` 在 `SMP=1`、`SMP=4` 下完成 B-API 编译；真实运行和栈交接仍等 C8。`TrapInfo::handle` 暂保留 C6 的阻塞兼容实现，旧用户任务/信号路径仍未清理；详见 [B4](../../analysis/os-adaptation/kernel-task/b4-validation.md)。
 
 ## 问题/目标/非目标
 

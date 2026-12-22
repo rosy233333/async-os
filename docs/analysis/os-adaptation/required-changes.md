@@ -12,7 +12,7 @@ applies_to:
 
 > 本文只列 **OS 仓**要改的内容；调度器仓的接口/ABI 义务见 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md)。两项工作分开评审、分计划；本文不预设 vsched2 的 C 切片顺序。
 
-> **基线提醒**：本文是阶段 A 之前的初步分析（基线 `b3bd9c2`，代码自 `40ba018` 起未变）。文中曾出现的 `trap_entry` 新增 `from_user`、idle 由 OS 自己实现 `wfi` 循环等表述已按 vsched2 `884115f` 修正；以 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 [设计索引](../../design/os-adaptation/README.md) 为准。B 阶段已产出 B1–B4；其中 O0/O1 已完成生成与 B-API 编译，运行验收等 C8，记录见 [B4](b4-validation.md)。
+> **基线提醒**：本文是阶段 A 之前的初步分析（基线 `b3bd9c2`，代码自 `40ba018` 起未变）。文中曾出现的 `trap_entry` 新增 `from_user`、idle 由 OS 自己实现 `wfi` 循环等表述已按 vsched2 `884115f` 修正；以 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 [设计索引](../../design/os-adaptation/README.md) 为准。B 阶段已产出 B1–B4；其中 O0/O1 已完成生成与 B-API 编译，运行验收等 C8，记录见 [B4](kernel-task/b4-validation.md)。
 
 ## 分组的依赖关系
 

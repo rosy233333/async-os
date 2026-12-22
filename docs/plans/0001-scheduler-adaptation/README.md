@@ -15,9 +15,9 @@ applies_to:
 
 # async-os 调度器适配计划
 
-> **当前处于阶段 C 的内核任务组收尾**：A1/A2/A7、B1–B4 与 O0/O1 的 [C0](c0-slices.md) 已于 2026-12-21 评审通过；O0 生成链和 O1 接口适配已完成 B-API 编译，运行验收等 C8/B-RUN，记录见 [B4](../../analysis/os-adaptation/b4-validation.md)。合作者负责调度器，我们负责 OS 设计、实现和真实测例；第一版交付与联调通过分开记录，正式 S 表仍有效。
+> **当前处于阶段 C 的内核任务组收尾**：A1/A2/A7、B1–B4 与 O0/O1 的 [C0](kernel-task/c0-slices.md) 已于 2026-12-21 评审通过；O0 生成链和 O1 接口适配已完成 B-API 编译，运行验收等 C8/B-RUN，记录见 [B4](../../analysis/os-adaptation/kernel-task/b4-validation.md)。合作者负责调度器，我们负责 OS 设计、实现和真实测例；第一版交付与联调通过分开记录，正式 S 表仍有效。
 >
-> **12/22 上游更新与组评审**：合作者 main `5cad8c6` 已实现 C7（固定 handler 登记/入口、`complete_trap`，删除 `new_handler`）；C7 记录报告 49 项主机测试和四核编译通过。普通 trap 仍受 C8/R-002 门禁，未打 `sched-api-*` tag。B-API 已固定为 C7；O0/O1 在 C7 上完成重生成和 1/4 核编译，A3/A4 已通过组评审，下一步是补本组 B 文档。
+> **12/22 上游更新与组评审**：合作者 main `5cad8c6` 已实现 C7（固定 handler 登记/入口、`complete_trap`，删除 `new_handler`）；C7 记录报告 49 项主机测试和四核编译通过。普通 trap 仍受 C8/R-002 门禁，未打 `sched-api-*` tag。B-API 已固定为 C7；O0/O1 在 C7 上完成重生成和 1/4 核编译，A3/A4 已通过组评审。trap/idle 组的 B1–B4 与 C0 草案已起草，当前为 `draft`，D-01～D-03 待用户确认；尚未开始 O2/O3/O4 实现。
 
 > 本文只覆盖 **async-os 仓**为适配 vsched2 调度器重构所需的工作。vsched2 仓的修改仍由 [0003-scheduler-refactor](../../../../vsched2/doc/plans/0003-scheduler-refactor/README.md) 管理；两者分开计划、分开提交，通过接口契约和同步点协作。
 
@@ -128,7 +128,7 @@ applies_to:
 | 实施组 | 先完成的设计 | 对应切片 | 说明 |
 |---|---|---|---|
 | 内核任务组 | A1、A2、A7 的构建/内核部分 | O0、O1 | 可对照固定 B-API SHA 生成、编译和适配 |
-| trap/idle 组 | A3、A4 | O2、O3、O4 | A3/A4 已于 12/22 通过组评审；C7 实际接口已核对；本组 B 文档随后补，Q-012 已决定采用服务派发任务/请求队列 |
+| trap/idle 组 | A3、A4 | O2、O3、O4 | A3/A4 已于 12/22 通过组评审；C7 实际接口已核对；[B1–B4 草案](../../analysis/os-adaptation/README.md)和 [C0 草案](trap-idle/c0-slices.md) 已起草，状态 `draft`；D-01～D-03 待确认；Q-012 已决定采用服务派发任务/请求队列 |
 | 用户侧边界 | A5、A6 的内核边界 | 暂不排 | 不要求完整用户运行时、IPC 业务和用户来源 trap |
 
 分组放行只改变 A/B/C 的先后约束，不放宽接口核对、测试记录和回退要求；未在本组范围内的设计、入口或测例不得据此宣称完成。正式 S0 仍以接口 tag 为准，固定 SHA 仅按 B-API 使用。
@@ -139,10 +139,12 @@ applies_to:
 
 | 步骤 | 产出 | 内容 | 完成标准 | 依赖 |
 |---|---|---|---|---|
-| B1 | [b1-path-mapping.md](../../analysis/os-adaptation/b1-path-mapping.md) | 把 A 的目标映射到 `modules/trampoline`、`taskctx`、`task_api`、`executor`、`vdso`、`apps`、`user_apps`，逐入口记录当前/目标/差异/代码锚点（当前为 O0/O1 首轮） | 每个入口有文件:行锚点 | A1–A7（本轮按实施组） |
-| B2 | [b2-interface-changes.md](../../analysis/os-adaptation/b2-interface-changes.md) | OS 侧旧→新→理由→受影响模块；至少覆盖 Task/TaskState/SchedAction、TrapInfo/handler、Context、Irq、K/idle、接收队列、vDSO/vtable（当前为 O0/O1 首轮） | 可逐项评审，无“待确认”遗漏 | B1 |
-| B3 | [b3-change-inventory.md](../../analysis/os-adaptation/b3-change-inventory.md) | 缺失/多余/顺序不一致的代码点；依赖图；可独立编译/验证的边界；需单独评审的外部接口（当前为 O0/O1 首轮） | 能按依赖分组 | B2 |
-| B4 | [b4-validation.md](../../analysis/os-adaptation/b4-validation.md) | 每个差异的 OS 场景/测试；不能自动化的 QEMU/断点/走查；构建矩阵；与 vsched2 B4 分工（当前为 O0/O1 首轮） | 每条改动有验证方式 | B3 |
+| B1 | [b1-path-mapping.md](../../analysis/os-adaptation/kernel-task/b1-path-mapping.md) | 把 A 的目标映射到 `modules/trampoline`、`taskctx`、`task_api`、`executor`、`vdso`、`apps`、`user_apps`，逐入口记录当前/目标/差异/代码锚点（当前为 O0/O1 首轮） | 每个入口有文件:行锚点 | A1–A7（本轮按实施组） |
+| B2 | [b2-interface-changes.md](../../analysis/os-adaptation/kernel-task/b2-interface-changes.md) | OS 侧旧→新→理由→受影响模块；至少覆盖 Task/TaskState/SchedAction、TrapInfo/handler、Context、Irq、K/idle、接收队列、vDSO/vtable（当前为 O0/O1 首轮） | 可逐项评审，无“待确认”遗漏 | B1 |
+| B3 | [b3-change-inventory.md](../../analysis/os-adaptation/kernel-task/b3-change-inventory.md) | 缺失/多余/顺序不一致的代码点；依赖图；可独立编译/验证的边界；需单独评审的外部接口（当前为 O0/O1 首轮） | 能按依赖分组 | B2 |
+| B4 | [b4-validation.md](../../analysis/os-adaptation/kernel-task/b4-validation.md) | 每个差异的 OS 场景/测试；不能自动化的 QEMU/断点/走查；构建矩阵；与 vsched2 B4 分工（当前为 O0/O1 首轮） | 每条改动有验证方式 | B3 |
+
+本轮 trap/idle 组的 B 草案另为 [B1](../../analysis/os-adaptation/trap-idle/b1-path-mapping.md)、[B2](../../analysis/os-adaptation/trap-idle/b2-interface-changes.md)、[B3](../../analysis/os-adaptation/trap-idle/b3-change-inventory.md)、[B4](../../analysis/os-adaptation/trap-idle/b4-validation.md)，状态均为 `draft`；上面的 b1–b4 是内核任务组首轮，不覆盖本组。
 
 ### B 的完成门槛
 
@@ -155,7 +157,7 @@ applies_to:
 
 ## 阶段 C：实施切片
 
-阶段 C 的步骤由 B 的改动清单和依赖生成，当前不预设实现步骤。C 的入口是 C0：写 [c0-slices.md](c0-slices.md) 并评审。本轮按实施组放行，可先写并评审本组 O 切片的 C0 条目，不必等全量 A/B/C 完成；全量 `c0-slices.md` 可随后汇总。内核任务组的 A1/A2/A7、B1–B4 和 O0/O1 的 C0 已于 2026-12-21 通过评审，O0/O1 也已完成 B-API 生成与编译；未评审的切片仍不得开工。
+阶段 C 的步骤由 B 的改动清单和依赖生成，当前不预设实现步骤。C 的入口是 C0：每组整理一份 `c0-slices.md` 并评审；内核任务组的在 [kernel-task/c0-slices.md](kernel-task/c0-slices.md)，trap/idle 组的在 [trap-idle/c0-slices.md](trap-idle/c0-slices.md)。本轮按实施组放行，可先写并评审本组 O 切片的 C0 条目，不必等全量 A/B/C 完成；全量 C0 可随后汇总。内核任务组的 A1/A2/A7、B1–B4 和 O0/O1 的 C0 已于 2026-12-21 通过评审，O0/O1 也已完成 B-API 生成与编译；trap/idle 组的 C0 草案只覆盖 O2/O3/O4，尚未评审；未评审的切片仍不得开工。
 
 候选切片只用于说明粒度，不是承诺顺序：
 
@@ -231,14 +233,14 @@ applies_to:
 
 ## 当前状态
 
-- 当前所在：阶段 C（实施切片），内核任务组 O0/O1 的 B-API 生成与编译适配已于 2026-12-21 完成；12/22 已将 B-API 固定到 C7 `5cad8c6` 并在 1/4 核重新生成/编译 O0/O1。A1/A2/A3/A4/A7、B1–B4 和 O0/O1 的 [C0](c0-slices.md) 已通过评审；trap/idle 组 B 文档待补。A5/A6 本周只明确内核可见边界，完整用户运行时与 IPC 业务另排。本计划保持 `active`，未评审的后续切片不得开工。
-- O0/O1 已交付：`scripts/gen-vdso.sh`/`scripts/vdso-gen`、wrapper 依赖锁 seed 与只校验的 `vdso/build.rs`；C6 `4f71a0d6` 下生成并核对 53 个导出、8 个 vtable、43 个函数；C7 `5cad8c6` 重生成后为 55 个导出、8 个 vtable、45 个函数，两个 Cargo 根的 helper 来源和 VVAR 页面数一致；`coroutine_test`/`thread_test` 在 1/4 核和日志开关下完成编译。**未执行运行验收**，`Task::thread_stack`、真实恢复/切换、C7 handler 和最终 trap 路径仍等 C8 或后续组，详见 [B4](../../analysis/os-adaptation/b4-validation.md)。
+- 当前所在：阶段 C（实施切片），内核任务组 O0/O1 的 B-API 生成与编译适配已于 2026-12-21 完成；12/22 已将 B-API 固定到 C7 `5cad8c6` 并在 1/4 核重新生成/编译 O0/O1。A1/A2/A3/A4/A7、B1–B4 和 O0/O1 的 [C0](kernel-task/c0-slices.md) 已通过评审；trap/idle 组的 B1–B4 与 [C0](trap-idle/c0-slices.md) 草案已起草，状态 `draft`，D-01～D-03 待确认，尚未评审。A5/A6 本周只明确内核可见边界，完整用户运行时与 IPC 业务另排。本计划保持 `active`，未评审的后续切片不得开工。
+- O0/O1 已交付：`scripts/gen-vdso.sh`/`scripts/vdso-gen`、wrapper 依赖锁 seed 与只校验的 `vdso/build.rs`；C6 `4f71a0d6` 下生成并核对 53 个导出、8 个 vtable、43 个函数；C7 `5cad8c6` 重生成后为 55 个导出、8 个 vtable、45 个函数，两个 Cargo 根的 helper 来源和 VVAR 页面数一致；`coroutine_test`/`thread_test` 在 1/4 核和日志开关下完成编译。**未执行运行验收**，`Task::thread_stack`、真实恢复/切换、C7 handler 和最终 trap 路径仍等 C8 或后续组，详见 [B4](../../analysis/os-adaptation/kernel-task/b4-validation.md)。
 - **开工决定（2026-12-20）**：用户批准固定 SHA 作为 B-API、按实施组放行 A/B/C；本周不验收用户来源 trap，最小用户入口由用户负责。K 未完成时本核不运行用户任务作为已知限制，下一轮才讨论影子任务迁移。
 - Q-001、Q-002、Q-008、Q-010 已由 vsched2 `884115f`–`bd6acc9` 的 Q-072/Q-075/Q-078/Q-074/Q-073 关闭；Q-004、Q-005、Q-006、Q-011、Q-012 已关闭。Q-012 选择 A3 可选方向 2：创建移出 handler，handler 只投递请求队列，专用内核服务任务创建子服务任务。A1/A2/A3/A4/A7 已按组转为 `decided`；A5/A6 未开始。
 - 仍需收敛的有 Q-003（用户 bootstrap）、Q-009（旧测试二进制），见 [问题台账](../../questions.md)。Q-004（状态锁）与 Q-011（等待队列/Waker）已关闭。
 - Q-013 已决定并由合作者落地：模板为 `dca791d9`、工具链为 `nightly-2026-05-26`、入口为 `scripts/gen-vdso.sh`；vsched2 `4f71a0d6` 的两处 `vdso_helper` 声明和锁文件已同步到 `dca791d9`。O0 已用 `cargo metadata` 核对 `.so` 的 `vdso_wrapper` 和宿主 `libvsched2` 两个 Cargo 根，helper 分别解析为模板本地 path 与固定 git rev，不能把清单一致代替这项核对。Q-014 的内核日志路径已核对，用户映射留给 A5（见 [A1](../../design/os-adaptation/a1-vdso-abi.md#模板配套与待决项)）。O0 已使用批准的 B-API 固定 SHA 生成，但不得记作 S0 通过；正式同步点仍要求接口 tag。
 - 现有分析文档（`current-state.md`/`required-changes.md`/`test-plan.md`）是初步材料，基线早于 vsched2 C0；与契约冲突处（如 `trap_entry` 参数、idle 入口）以 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 A 设计为准，B 文档已按组重新产出。
-- 后续 trap/idle 组需补本组 B 文档；C7 实际接口和 B-API 切换已在 12/22 核对（未打 tag，普通 trap 仍等 C8/R-002），A3 还待内核阻塞队列执行域的 C8/B-RUN 验证。Q-012 已决定全局服务派发任务/请求队列、槽与容量、多个 handler 共用调度器阻塞队列唤醒和资源耗尽策略。O5–O6 在各自 A/B/C 输入具备前不进入实现。
+- 后续 trap/idle 组的 B 草案已补齐，当前仍为 `draft`；C7 实际接口和 B-API 切换已在 12/22 核对（未打 tag，普通 trap 仍等 C8/R-002），A3 还待内核阻塞队列执行域的 C8/B-RUN 验证。Q-012 已决定全局服务派发任务/请求队列、槽与容量、多个 handler 共用调度器阻塞队列唤醒和资源耗尽策略。B3 的 D-01～D-03 需要用户确认；O5–O6 在各自 A/B/C 输入具备前不进入实现。
 
 ## 相关文档
 

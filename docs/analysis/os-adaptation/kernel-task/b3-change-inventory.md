@@ -13,7 +13,7 @@ applies_to:
 
 # B3：内核任务组的改动清单与依赖（O0/O1）
 
-> 差异编号沿用 [B1](b1-path-mapping.md)，接口变化见 [B2](b2-interface-changes.md)，验证见 [B4](b4-validation.md)。本文是 O0/O1 的增量清单；A1/A2/A7、B1–B4 和 O0/O1 的 [C0](../../plans/0001-scheduler-adaptation/c0-slices.md) 已于 2026-12-21 评审通过，O0/O1 已实施并通过 B-API 编译，记录见 [B4](b4-validation.md)。2026-12-22 B-API 已切至 C7 `5cad8c6`，C7 的接口变化和编译结果见 A1/B4；本文保留 O0/O1 的 C6 增量清单。
+> 差异编号沿用 [B1](b1-path-mapping.md)，接口变化见 [B2](b2-interface-changes.md)，验证见 [B4](b4-validation.md)。本文是 O0/O1 的增量清单；A1/A2/A7、B1–B4 和 O0/O1 的 [C0](../../../plans/0001-scheduler-adaptation/kernel-task/c0-slices.md) 已于 2026-12-21 评审通过，O0/O1 已实施并通过 B-API 编译，记录见 [B4](b4-validation.md)。2026-12-22 B-API 已切至 C7 `5cad8c6`，C7 的接口变化和编译结果见 A1/B4；本文保留 O0/O1 的 C6 增量清单。
 
 ## 缺失/需替换的代码点
 

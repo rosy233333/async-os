@@ -20,7 +20,7 @@ applies_to:
 
 > **12/21 C6 核对（历史）**：合作者 `4f71a0d6` 已提供 C6 的 `register_shadow_task`、`current_shadow_task`、`TrapItem { trap_info, task, is_shadow }`、内核私有 K 槽和 `run_shadow_task` 路径，代码见 [C6 记录](https://github.com/lou-xia/vsched2/blob/4f71a0d67b376ff8803f875f16a9b29de98b5f22/doc/plans/0003-scheduler-refactor/c6-shadow-task.md)。当时普通 trap 仍被 C6 门禁拒绝，C7 handler/`complete_trap` 和 C8 选择循环未实现；C6 的栈交接问题 R-002 暂缓到 C8，R-006 也明确不能把 K 局部验证当作 trap 可运行。C6 的 39 项主机测试不覆盖真实硬件保存/恢复。
 >
-> **12/22 C7 核对**：合作者 main `5cad8c6` 已实现 C7（[C7 记录](https://github.com/lou-xia/vsched2/blob/5cad8c6d29f08d29175dc2ebd86ac00e6cacf356/doc/plans/0003-scheduler-refactor/c7-trap-handler.md)）：`register_trap_handler`、固定 `trap_handler(_reserved)`、`complete_trap`，删除 `new_handler`；`TrapInfo` vtable 从 4 项变为 3 项。C7 记录报告 49 项主机测试、四核编译通过；普通 trap 仍受 C8/R-002 门禁，未打 `sched-api-*` tag。C7 的 `handle_item` 只消费 `handle` 的返回值并在返回后立即 `dealloc`，不要求子服务任务在返回时已经存在；Q-012 的延迟创建方案与该实现兼容。OS B-API 已切换为 C7，1/4 核重生成与编译结果见 [B4](../../analysis/os-adaptation/b4-validation.md)。
+> **12/22 C7 核对**：合作者 main `5cad8c6` 已实现 C7（[C7 记录](https://github.com/lou-xia/vsched2/blob/5cad8c6d29f08d29175dc2ebd86ac00e6cacf356/doc/plans/0003-scheduler-refactor/c7-trap-handler.md)）：`register_trap_handler`、固定 `trap_handler(_reserved)`、`complete_trap`，删除 `new_handler`；`TrapInfo` vtable 从 4 项变为 3 项。C7 记录报告 49 项主机测试、四核编译通过；普通 trap 仍受 C8/R-002 门禁，未打 `sched-api-*` tag。C7 的 `handle_item` 只消费 `handle` 的返回值并在返回后立即 `dealloc`，不要求子服务任务在返回时已经存在；Q-012 的延迟创建方案与该实现兼容。OS B-API 已切换为 C7，1/4 核重生成与编译结果见 [B4](../../analysis/os-adaptation/kernel-task/b4-validation.md)。
 
 ## 问题/目标/非目标
 
