@@ -383,9 +383,9 @@ impl libvsched2::TrapInfo for TrapInfo {
     #[doc = r" 处理trap。参数为被trap的任务。"]
     #[doc = r" 当被trap的任务与trap处理无关时（例如外部中断），参数为None。"]
     fn handle(&self, task: Option<*const ()>, _is_shadow: bool) -> isize {
-        // C7 才实现非阻塞 handler 与子服务任务委派；C6 的普通 trap 路径仍被
-        // 门禁拒绝。这里保留原有处理调用以完成接口适配，不把返回值当作
-        // A3/Q-012 的完成证据。
+        // A3/Q-012 的请求队列与派发任务、C7 handler 注册尚未接入；本 B-API
+        // 切换只移除 new_handler。普通 trap 入口仍被 C8 门禁拒绝；这里保留
+        // 原有处理调用完成接口编译，不能当作委派已实现的证据。
         log::debug!("Calling TrapInfo::handle.");
         block_on(vsched2_trap_handle(&self.0, task));
         log::debug!("Returned from TrapInfo::handle.");
@@ -402,24 +402,6 @@ impl libvsched2::TrapInfo for TrapInfo {
         };
         drop(to_drop);
         log::debug!("Returned from TrapInfo::dealloc.");
-    }
-
-    #[doc = r" 创建一个新的trap处理任务，并返回TCB地址"]
-    #[doc = r" （指向impl Task的指针）"]
-    #[doc = r""]
-    #[doc = r" trap处理任务使用`trap_handler`作为执行的函数，且将该函数的参数传入`trap_handler`中。"]
-    fn new_handler(queue: *const ()) -> *const () {
-        log::debug!("Calling TrapInfo::new_handler.");
-        let task_ref = block_on(KERNEL_EXECUTOR.new_ktask(
-            "trap_handler".into(),
-            Box::pin(async move {
-                libvsched2::api::trap_handler(queue);
-                0
-            }),
-        ));
-        let res = Arc::into_raw(task_ref) as *const ();
-        log::debug!("Returned from TrapInfo::new_handler.");
-        res
     }
 }
 

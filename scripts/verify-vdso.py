@@ -244,7 +244,7 @@ def main() -> None:
     }
     missing_task_methods = required_task_methods - set(traits["Task"])
     if missing_task_methods:
-        fail(f"C6 Task trait is missing expected methods: {sorted(missing_task_methods)}")
+        fail(f"pinned Task trait is missing expected methods: {sorted(missing_task_methods)}")
     forbidden_old_task_methods = {"match_set_state", "is_coroutine", "restore_context"}
     if forbidden_old_task_methods & set(traits["Task"]):
         fail("pinned Task trait still contains obsolete methods")

@@ -135,15 +135,17 @@ cp "$WRAPPER_LOCK" "$OUT_DIR/vdso_wrapper/Cargo.lock"
 echo "gen-vdso: generating vsched2=$VSCHED2_COMMIT template=$VDSO_TEMPLATE_COMMIT" \
     "toolchain=$VDSO_TOOLCHAIN SMP=$SMP CPU_NUM=$CPU_NUM log=$VDSO_LOG"
 
-VSCHED2_DIR="$VSCHED2_DIR" \
-VDSO_OUT_DIR="$OUT_DIR" \
-VDSO_ARCH="$VDSO_ARCH" \
-VDSO_TOOLCHAIN="$VDSO_TOOLCHAIN" \
-VDSO_FEATURES="$VDSO_FEATURES" \
-VDSO_LOG="$VDSO_LOG" \
-CPU_NUM="$CPU_NUM" \
-SMP="$SMP" \
-cargo "+$VDSO_TOOLCHAIN" run --quiet \
+# Make exports the target RUSTFLAGS to recipes; the host generator must not use the RISC-V linker flags.
+env -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS \
+    VSCHED2_DIR="$VSCHED2_DIR" \
+    VDSO_OUT_DIR="$OUT_DIR" \
+    VDSO_ARCH="$VDSO_ARCH" \
+    VDSO_TOOLCHAIN="$VDSO_TOOLCHAIN" \
+    VDSO_FEATURES="$VDSO_FEATURES" \
+    VDSO_LOG="$VDSO_LOG" \
+    CPU_NUM="$CPU_NUM" \
+    SMP="$SMP" \
+    cargo "+$VDSO_TOOLCHAIN" run --quiet \
     --locked \
     --manifest-path "$ROOT/scripts/vdso-gen/Cargo.toml"
 
