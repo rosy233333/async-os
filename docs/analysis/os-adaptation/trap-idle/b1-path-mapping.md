@@ -16,7 +16,7 @@ applies_to:
 
 # B1：trap/idle 组的路径映射（O2/O3/O4）
 
-> 范围：A3、A4 对应的 trap/K、handler/服务派发和 idle 路径，即 O2/O3/O4。基线：vsched2 B-API C8 `c3ac7fc`（无 `sched-api-*` tag），async-os O0/O1 已完成并在 C8 上编译；旧 C7 `5cad8c6` 记录只作历史。本文已按 2026-12-22 用户审阅意见收束，并补入 C8-04/09/10 对 K 现场、线程恢复和协程返回的影响（C8 增量待审）。C9 的 idle 入口尚未到达；用户来源 trap、A5 用户任务库和 A6 接收队列不在本组。测试映射见 [B4](b4-validation.md)，接口见 [B2](b2-interface-changes.md)，依赖与设计补充项见 [B3](b3-change-inventory.md)。
+> 范围：A3、A4 对应的 trap/K、handler/服务派发和 idle 路径，即 O2/O3/O4。基线：vsched2 B-API C8 `c3ac7fc`（无 `sched-api-*` tag），async-os O0/O1 已完成并在 C8 上编译；旧 C7 `5cad8c6` 记录只作历史。本文已按 2026-12-22 用户审阅意见收束，并补入 C8-04/09/10 对 K 现场、线程恢复和协程返回的影响（C8 增量已确认）。C9 的 idle 入口尚未到达；用户来源 trap 的运行验收、A5 用户任务库和 A6 接收队列不在本组。测试映射见 [B4](b4-validation.md)，接口见 [B2](b2-interface-changes.md)，依赖与设计补充项见 [B3](b3-change-inventory.md)。
 
 ## 现状与目标
 
@@ -28,7 +28,7 @@ C8 的 `trap_entry` 已解除普通 trap 的临时门禁，但仍要求本 CPU �
 目标路径是 A3/A4 的路径：
 
 ```text
-用户态同步 trap ──slow path──> per-CPU K ──raw_trap_entry(0,0)──> trap_entry
+用户态 trap（同步异常或中断） ──slow path──> per-CPU K ──raw_trap_entry(0/1,0)──> trap_entry
                                                                       │
                                                          handler / 服务派发任务 / 子服务
 
@@ -44,12 +44,13 @@ C8 的 `trap_entry` 已解除普通 trap 的临时门禁，但仍要求本 CPU �
 | 项 | 当前 | 目标 |
 |---|---|---|
 | 用户态同步异常 | `trap_vector_base` → `fast_path_entry`/`slow_path_entry`；slow path 使用 `current_task().set_stack_ctx` 后调用 `raw_trap_entry`（`modules/trampoline/src/arch/riscv/mod.rs:31-57`、`:59-81`、`:83-173`） | 读取保存现场中的 `sstatus.SPP`；用户同步异常取得 K，把完整现场独立保存到 K（不取走当前内核栈、不填 `kstack`），再调用 `raw_trap_entry(0,0)`；不改写 `IN_KERNEL` 的更新顺序 |
-| 用户态中断 | 没有独立分支 | 仍不支持（A3） |
+| 用户态发生、内核处理的中断 | 没有独立分支 | `SPP == 0` 且 `scause` 为中断；同样保存完整现场到 K，再调用 `raw_trap_entry(1,0)`；不 panic、不误判为内核 trap |
+| 在用户态处理的中断（`privilege == 1`） | 未实现 | 保持未实现；C8 `trap_entry` 的 `privilege == 0` 断言必须保留 |
 | 内核态异常 | 同样保存到 `current_task` | 保存到当前内核任务，不写 K；仍用 `set_stack_ctx` 保留其原执行栈；置 `Blocked` 后入 trap 队列 |
 | 内核态外部中断 | 保存到 `current_task` | 保存到当前内核任务；是否产生 `task=None` 以 C7/C8 最终实现为准 |
 | 系统调用 1024 | fast path 直接 `raw_trap_entry(2,0)`（`:59-81`） | 保持 fast path；不创建 K |
 
-两条 trap 路径都会在 C8 `trap_entry` 中更换 `sscratch` 的预保存栈；用户路径的差别是旧调度器栈不交给 K，内核路径则把被中断内核任务的原执行栈留在其上下文中。下面的 P-01 只描述 OS 保存分支，`sscratch` 更换由 C8 的 `prepare_trap_stack` 统一完成。
+用户和内核两条路径都会在 C8 `trap_entry` 中更换 `sscratch` 的预保存栈；用户路径的差别是旧调度器栈不交给 K，内核路径则把被中断内核任务的原执行栈留在其上下文中。下面的 P-01 只描述 OS 保存分支，`sscratch` 更换由 C8 的 `prepare_trap_stack` 统一完成。
 
 ### K-01 per-CPU K 的 TCB、上下文和登记
 

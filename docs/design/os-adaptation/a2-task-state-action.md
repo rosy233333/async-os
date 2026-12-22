@@ -28,7 +28,7 @@ applies_to:
 >
 > **12/21 实施记录（O1）**：C6 `Task` 的 20 个方法已实现；`TaskInner` 增加独立状态锁、action、wake data、IRQ state，`Task` 只做四态映射；拆分线程/trap 恢复，`TrapInfo` 完成 C6 签名适配，内核注册 `Irq`。等待队列/定时器只登记 Waker，线程让权/阻塞/退出与协程让权/退出改用调度器 API。`coroutine_test` 与 `thread_test` 在 `SMP=1`、`SMP=4` 下完成 B-API 编译；真实运行和栈交接仍等 C8。`TrapInfo::handle` 暂保留 C6 的阻塞兼容实现，旧用户任务/信号路径仍未清理；详见 [B4](../../analysis/os-adaptation/kernel-task/b4-validation.md)。
 >
-> **12/22 C8 设计同步（待审）**：C8 `c3ac7fc` 的栈和恢复约定已写入本文，OS 仍按 C8 编译。要点：
+> **12/22 C8 设计同步（已确认）**：C8 `c3ac7fc` 的栈和恢复约定已写入本文，OS 仍按 C8 编译。要点：
 >
 > - **K 的现场不再绑定内核栈**：K 创建时不占内核栈；用户 trap 的完整 `TrapFrame` 独立保存在 K，`StackCtx.kstack` 为空。K 不调用 `thread_stack()`；`run_shadow_task` 以当前内核调度栈为载体恢复现场，恢复时消费 K 保存的现场。该调度栈仍归调度器栈池，K 不持有它，也不在 `sret` 前释放它。C8-09。
 > - **内核 trap 仍保留原执行栈**：`SPP=1` 的 trap 继续用 `set_stack_ctx` 把当前内核栈交给被 trap 的任务；Thread/Trap 的 `thread_stack()` 只负责把该栈对象交给调度器栈池，`TaskInner` 不能保留第二份所有权。C8-04/09。

@@ -40,7 +40,7 @@ applies_to:
 - 不设计调度器的 `kschedule`/`uschedule` 内部实现（vsched2 C8/C9）；
 - 不为用户进程创建 idle（Q-069 已关闭：只在内核设置）；
 - 不实现 CPU 热插拔/离线；
-- 不设计用户态中断；
+- 不设计在用户态处理的中断（`privilege == 1`）；
 - 不在本文写实施步骤。
 
 ## 现状（代码锚点）
@@ -112,7 +112,7 @@ loop {
 - idle 被中断时，`trap_entry` 参数 1 + 更新前 `IN_KERNEL == true`：把 idle 状态置 `Ready`，记录 TrapInfo，但**不放入就绪队列**，也不把 idle 放进 `TrapItem.task`（`TrapItem.task = None`，`is_shadow = false`）。
 - 中断处理完成后，kschedule 若没有更高优先级的内核任务，重新选择本 CPU 的 idle；`run_task` 看到 idle 的 `context_type = Trap`，用 `restore_trap_context()` 恢复被打断的 `wfi`。
 - idle 的 trap 上下文保存在 idle 自己的 TCB，不保存到 K；K 的上下文和 idle 的 Trap 上下文持有的栈互不覆盖。
-- 用户态中断仍未实现；idle 不承担用户中断处理。
+- 在用户态处理的中断（`privilege == 1`）仍未实现；idle 不承担该路径。用户态发生、由内核处理的中断由 K 路径处理，不属于 idle。
 
 ### 无任务与时钟唤醒
 

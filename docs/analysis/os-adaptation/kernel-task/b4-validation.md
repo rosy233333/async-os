@@ -127,7 +127,7 @@ O2/O3 的 K、handler 注册、子服务任务或运行时实现。
 | VVAR | C8 下分别生成 SMP=1/4 | `CPU_NUM=1`：115752 B / 29 页；`CPU_NUM=4`：115824 B / 29 页 |
 | OS 适配 | 删除 `ContextImpl::into_user_context`；`into_user` 改指向 `raw_uschedule`；新增 `Stack::alloc_user`，当前返回 `UserStack::empty()`，目标用户栈留给 A5 | `coroutine_test`/`thread_test` 在 SMP=1、4 下编译通过 |
 | OS 调度入口 | 主核 `arch_boot::rust_entry` 和副核 `arch_boot::rust_entry_secondary` 调用 `thread_exit`；`thread_exit` → C8 `exit` → OS `Task::resched` → `raw_thread_entry`，初始化流由此进入调度器。`raw_kschedule` 不被这条 OS 启动路径使用 | 入口存在不等于 B-RUN；路径正确性仍需运行验证 |
-| OS 现状 | OS 还没有 K/handler；`Stack::alloc_user` 返回空（A5）；当前 OS 直接创建的任务是 `Coroutine`，没有单独的首次 Thread 启动包装；C8-04/09/10 设计已补入 A2/A3/B/C（待用户确认） | 编译通过不代表 B-RUN；本轮**未跑**任何 `make run` |
+| OS 现状 | OS 已创建/登记 K，尚无 handler；`Stack::alloc_user` 返回空（A5）；当前 OS 直接创建的任务是 `Coroutine`，没有单独的首次 Thread 启动包装；C8-04/09/10 设计已补入 A2/A3/B/C（已确认），O2 已实现并完成 1/4 核编译 | 编译通过不代表 B-RUN；本轮**未跑**任何 `make run` |
 | 未重跑项 | T01 重复生成/非法输入/日志开关、T02 调用样例、C8 库测试本身 | 不计为 C8 B-API 通过证据之外的结论 |
 
 ## 启动入口统一（2026-12-22）

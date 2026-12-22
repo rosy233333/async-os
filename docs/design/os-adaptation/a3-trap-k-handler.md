@@ -24,7 +24,7 @@ applies_to:
 >
 > **12/22 审阅补充（K 初始上下文）**：K 创建时不要求已经保存 Trap 上下文；按普通内核任务构造空业务 Future，初始 `context_type = Coroutine`，不要求初始状态为 `Running`（只要求未 `Exited`）。`register_shadow_task` 成功后由调度模块把它设为 `Running`。当前已固定 C7 `5cad8c6` 的 `register_shadow_task` 仍检查 `ContextType::Trap`；合作者本地已删除该检查但尚未上传，OS 不为该检查增加 `context_type` 特判，等新提交到达后再更新 B-API。
 >
-> **12/22 C8 设计同步（待审）**：C8 `c3ac7fc` 已移除 `register_shadow_task` 的初始 `ContextType::Trap` 检查，改为在真实保存后调用 `begin` 时检查，初始 `Coroutine` 的 K 可登记；普通 trap 门禁已解除，但仍要求该 CPU 的 K 和 handler 已登记。C8-09 的栈和恢复约定已写入本文：
+> **12/22 C8 设计同步（已确认）**：C8 `c3ac7fc` 已移除 `register_shadow_task` 的初始 `ContextType::Trap` 检查，改为在真实保存后调用 `begin` 时检查，初始 `Coroutine` 的 K 可登记；普通 trap 门禁已解除，但仍要求该 CPU 的 K 和 handler 已登记。C8-09 的栈和恢复约定已写入本文：
 >
 > - K 不占独立内核栈。用户 trap 保存时只把完整 `TrapFrame` 独立存入 K，**不调用会取走当前内核栈的 `set_stack_ctx`**；K 的 `StackCtx` 不携带 `kstack`。
 > - K 恢复时调度器不读取 `K.thread_stack()`；`run_shadow_task` 以当前内核调度栈为恢复载体，`restore_trap_context()` 复制并消费 K 的现场后返回用户。该调度栈仍归调度器栈池，K 不持有它；不在 `sret` 前释放，下一次用户 trap 才回收。K 现场不复用原预保存帧。
@@ -42,7 +42,7 @@ applies_to:
 - 明确 OS 需要的任务构造方式（handler 协程/线程；idle 用 async 包装现有协程创建函数）和 handler 的创建/登记；
 - 明确 handler 的委派请求、全局请求队列和单个专用内核服务任务的所有权、失败处理和唯一完成方（Q-012）；
 - 明确 `TrapInfo::from_task`/`handle`/`dealloc` 的生命周期和子服务任务；
-- 明确跨 vspace、跨核完成、用户态中断的边界；
+- 明确跨 vspace、跨核完成、内核处理的用户态中断与 `privilege == 1` 用户态中断的边界；
 - 把需要 vsched2 补的接口集中列出；对应 Q-072–Q-075 已关闭。
 
 **非目标**：
@@ -50,7 +50,7 @@ applies_to:
 - 不设计 `kschedule`/`run_shadow_task` 的内部实现（vsched2 C6/C8）；
 - 不设计 idle（A4）和用户调度器（A5）；
 - 不实现异步系统调用模块；
-- 不实现 `privilege == 1` 的用户态中断；
+- 不实现在用户态处理的中断（`privilege == 1`）；在用户态发生、由内核处理的中断不是这个未实现项；
 - 不在本文写实施步骤。
 
 **本轮限制**：现行 per-CPU K 设计规定 K 未完成时本核不运行用户任务，K 就绪后优先恢复原现场。因此 handler 和子服务任务不得等待只能由同核用户任务推进的工作；单核“K 等待同核另一用户任务”的场景不在本轮验收，也不在本轮通过影子任务迁移解除。Q-012 已按可选方向 2 决定：创建不在 handler 内进行，由专用内核服务任务/请求队列在 handler 外完成；本限制仍不变。
@@ -80,12 +80,14 @@ C6 及之前的 `trap_handler(scheduler)` 仍接收 `Scheduler` 指针；C7 `5ca
 | 来源 | 判定 | 保存位置 | `raw_trap_entry` 参数 | 后续 |
 |---|---|---|---|---|
 | 用户态同步异常（syscall、缺页等） | `sstatus.SPP == 0` 且 `scause` 非中断 | per-CPU K | `(0, 0)` | `trap_entry` 置 `CURRENT_TASK=K`、K.pid=U.pid、K `Blocked`，入 trap 队列 |
-| 用户态外部/时钟中断 | `SPP == 0` 且 `scause` 为中断 | 暂不支持 | — | panic 或屏蔽用户态中断；不能当成 K 路径 |
+| 用户态外部/时钟中断 | `SPP == 0` 且 `scause` 为中断 | per-CPU K | `(1, 0)` | 与用户同步异常一样保存到 K；`trap_entry` 将 K `Blocked` 并入 trap 队列，由 handler 处理 |
 | 内核态异常 | `SPP == 1` 且非中断 | 当前内核任务 | `(0, 0)` | `trap_entry` 置当前任务 `Blocked`，入 trap 队列 |
 | 内核态外部中断 | `SPP == 1` 且为中断 | 当前内核任务 | `(1, 0)` | 入 trap 队列；handler 可处理中断 |
 | 用户调度器主动陷入内核 | 系统调用号 1024，fast path | 不保存 | `(2, 0)` | `trap_entry` 直接进 `kschedule`；用户上下文由用户调度器自行保存 |
 
 `SPP` 从已保存的 `TrapFrame.sstatus` 读取（bit 8）；不要用 `raw_trap_entry` 的第二个参数区分用户/内核——两者 trap 后都是 S-mode，必须是 0。用户态/内核态的区分由 `trap_entry` 读取**更新前**的 `IN_KERNEL` 完成，OS 不新增 `from_user` 参数，也不在 trap 入口修改 `IN_KERNEL`。
+
+这里要区分两个“用户态中断”概念：`SPP == 0` 且 `scause` 为中断，表示中断**发生在用户态、由内核处理**，必须走 K 路径；而 `privilege == 1` 表示中断**在用户态处理**，本轮仍不支持，C8 的 `trap_entry` 会断言 `privilege == 0`。
 
 **trap 入口有两类独立的栈动作**：
 
@@ -271,7 +273,7 @@ Q-012 的背景是：`TrapInfo::handle` 在 handler 内被调用，handler 运�
 - **I-08a 请求队列**：所有 CPU 的 handler 是生产者、同一个派发任务是消费者；请求槽预分配，入队路径不阻塞；队列满在所有权转移前以 `-1` 返回；入队后请求归队列所有，handler 不再访问。派发任务等待调度器阻塞队列，handlers 通过同一队列的唤醒接口通知；一次唤醒不保证恰有一条请求。
 - **I-09 完成发布**：内联处理由 handler 唤醒；委派处理由子服务任务调用 `complete_trap(task, is_shadow)` 发布；同一 TrapInfo/任务只发布一次，不重复入队。
 - **I-10 跨核**：K 完成先写结果、置 `Ready`，不主动 IPI；目标核由时钟中断唤醒并恢复 K。
-- **I-11 用户态中断**：`SPP == 0` 且 `scause` 为中断时保持未实现；不能误走 K，也不能当成普通内核中断处理。
+- **I-11 用户态中断的边界**：`SPP == 0` 且 `scause` 为中断（在用户态发生、由内核处理）必须像用户同步异常一样保存到 K，并以 `trap_type=1` 进入 `trap_entry`，不得 panic 或误判为内核 trap；`privilege == 1`（在用户态处理）的中断才保持未实现。
 - **I-12 生命周期**：TrapInfo 关联的任务/进程在完成前有效；`dealloc` 一次；请求队列、派发任务和子服务任务不持有 TrapInfo 指针；入队后的请求必须由队列/派发任务/子服务任务延续所需的任务和进程生命周期到 `complete_trap`。
 
 ## 路径/时序
@@ -286,6 +288,17 @@ Q-012 的背景是：`TrapInfo::handle` 在 handler 内被调用，handler 运�
 6. `trap_entry` 读更新前 `IN_KERNEL`（false），设置 `CURRENT_TASK=K`、K.pid=U.pid、K `Blocked`，把 K 和 `TrapInfo(is_shadow=true)` 入 trap 队列，进入 `kschedule`；
 7. handler 内联处理则完成后 K `Ready`；委派时由子服务任务调用 `complete_trap(K, true)`；
 8. `kschedule` 的 K `Ready` 分支切地址空间，`run_shadow_task` 设 `CURRENT_TASK=U`，在当前内核调度栈上调用 `K.restore_trap_context()` 并返回用户；恢复不读取 `K.thread_stack()`。
+
+### 用户态发生、内核处理的中断
+
+1. 硬件进入 `trap_vector_base`，保存 TrapFrame；
+2. `slow_path_entry` 读到 `SPP == 0` 且 `scause` 为中断；
+3. 与用户同步异常一样，把完整 TrapFrame 独立保存到 K，不取走当前内核栈；
+4. `raw_trap_entry(1, 0)`；`trap_type=1` 表示外部中断，`from_user` 仍由更新前的 `IN_KERNEL` 决定；
+5. `trap_entry` 创建/取得 K，设置 `CURRENT_TASK=K`、`K.pid=U.pid`、K `Blocked`，把 K 和 `TrapInfo(is_shadow=true)` 入队列，并唤醒 handler；
+6. handler/子服务任务处理中断并完成发布，`run_shadow_task` 恢复 K，返回被中断的用户现场。
+
+`privilege == 1` 的用户态处理中断不经过此路径，C8 入口仍拒绝它。
 
 ### 内核态 trap
 
@@ -357,7 +370,7 @@ Q-001/Q-002/Q-007/Q-010/Q-012/Q-015 已关闭。A3 已于 2026-12-22 通过组�
 |---|---|---|
 | 1 | K 的无栈现场保存与内核 trap 的带栈保存混用，或 K 恢复时错误地安装/释放调度栈 | 可能覆盖调度器栈、丢失内核任务原栈或用户现场 |
 | 2 | 子服务任务与 TrapInfo/原任务生命周期不一致 | 悬垂指针/重复唤醒 |
-| 3 | 用户态中断未实现但硬件可能产生 | 误走 K 或 panic；需要显式屏蔽/断言 |
+| 3 | `privilege == 1` 的用户态处理中断未实现 | 若硬件/入口把它当普通 trap，可能误走 K；C8 的 `privilege == 0` 断言必须保留 |
 | 4 | `complete_trap` 所有权/重复调用：子服务任务发布后继续使用 task 指针或重复发布 | 悬垂/重复入队；按契约“发布后不得使用”并加测试 |
 | 5 | 全局请求队列容量、单个派发任务阻塞，以及多个 handler 共用调度器阻塞队列的唤醒竞态 | 队列满导致 handler `-1` panic；派发任务长期阻塞会积压请求；缓存/合并通知可能产生无请求的唤醒；C7/C8 接口已存在，仍需 B-RUN 做内核阻塞队列执行域和多核压力验证 |
 
@@ -367,7 +380,7 @@ Q-001/Q-002/Q-007/Q-010/Q-012/Q-015 已关闭。A3 已于 2026-12-22 通过组�
 | 用户 syscall | 用户任务 `ecall` | 上下文在 K；K 现场独立且不带 `kstack`；K.pid=U.pid；handler 处理；`run_shadow_task` 在当前调度栈恢复并返回用户 |
 | 用户缺页 | 用户缺页 | K 保存；子服务任务处理；不写 U 的 TCB |
 | 内核异常 | 内核任务 trap | 保存到当前内核任务；不使用 K |
-| 用户中断 | `SPP=0` + 中断 | 未实现路径明确；不误走 K |
+| 用户中断 | `SPP=0` + 中断（用户态发生、内核处理） | 保存到 K，传 `trap_type=1`；handler 处理；不 panic、不误判为内核 trap |
 | K 复用 | 连续两次用户 trap | 第二次前上一轮完整现场已消费；无嵌套 K；K 不留下专属栈 |
 | K 无栈保存 | 用户 trap 保存后与恢复前检查 | K 的 `context_type` 为 `Trap` 且没有 `kstack`；OS 未调用 `set_stack_ctx`；调度器不调用 `K.thread_stack()`；内核 trap 的原执行栈仍保留；两类 trap 的 `sscratch` 预保存栈均更换；K 恢复所用调度栈在下一次用户 trap 回收 |
 | handler 数量与登记 | 启动后检查及非法登记注入 | 每 CPU 一个；重复登记、非法优先级、非内核任务、初始 `Trap` 均失败且无副作用；`new_handler` 不存在 |

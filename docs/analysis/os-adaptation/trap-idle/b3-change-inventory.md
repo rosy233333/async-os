@@ -14,7 +14,7 @@ applies_to:
 
 # B3：trap/idle 组的改动清单与依赖（O2/O3/O4）
 
-> 差异编号沿用 [B1](b1-path-mapping.md)，接口见 [B2](b2-interface-changes.md)，验证见 [B4](b4-validation.md)。基线是 C8 `c3ac7fc` 和 OS C8 B-API；旧 C7 `5cad8c6`/`9bf783f` 记录只作历史。本组尚未改代码。12/22 审阅后，D-01、D-02、D-03、H-01 和 K 初始状态均已决定，B1–B4 已评审；本文件已补入 C8-04/09/10 的设计增量（待审）。C9 的 idle 入口尚未到达。
+> 差异编号沿用 [B1](b1-path-mapping.md)，接口见 [B2](b2-interface-changes.md)，验证见 [B4](b4-validation.md)。基线是 C8 `c3ac7fc` 和 OS C8 B-API；旧 C7 `5cad8c6`/`9bf783f` 记录只作历史。O2 的 K-01/K-02/P-01 已实施并完成编译，O3/O4 尚未改代码。12/22 审阅后，D-01、D-02、D-03、H-01 和 K 初始状态均已决定，B1–B4 已评审；本文件已补入 C8-04/09/10 的设计增量（已确认）。C9 的 idle 入口尚未到达。
 
 ## 12/22 审阅后的决定
 
@@ -46,8 +46,8 @@ applies_to:
 | 编号 | 现状/缺口 | 需要改动/新增 | 依赖 | 预计切片 |
 |---|---|---|---|---|
 | K-01 | 无 per-CPU K、无 K 存储和登记 | 新建每 CPU K TCB：内核任务、空业务 Future、优先级最低、初始 `Coroutine`、登记前只要求不为 `Exited`、无活动 `StackCtx`；不增加 K 角色或 `context_type` 特判；登记成功后由调度器置 `Running`；`KERNEL_EXECUTOR` 构造后保存 Arc；调用 `register_shadow_task` 并检查返回值 | C8 K API | O2 |
-| K-02 | K 与普通 trap 共用 `set_stack_ctx`；C8 的 K 不占内核栈 | 增加不取当前栈的内部保存路径：用户同步 trap 把完整 `TrapFrame` 独立存入 K，`kstack` 为空；`restore_trap_context` 消费现场并允许当前调度栈恢复，该栈仍归调度器并在下一次用户 trap 回收；内核 trap 继续带栈保存；写回保留两种所有权 | K-01、P-01、A3/C8-09 | O2 |
-| P-01 | slow path 对所有 trap 都保存到 `current_task`（`modules/trampoline/src/arch/riscv/mod.rs:83-173`） | 读保存的 `SPP`/原因：用户同步异常取 K，按 K-02 无栈保存，再 `raw_trap_entry(0,0)`；内核异常/中断保存到当前任务并保留其栈；保留 fast path 1024；保持 `IN_KERNEL` 更新前读值、第二参数恒 0 | K-01、K-02、A3/C8 | O2 |
+| K-02 | K 与普通 trap 共用 `set_stack_ctx`；C8 的 K 不占内核栈 | 增加不取当前栈的内部保存路径：用户 trap（同步异常或中断）把完整 `TrapFrame` 独立存入 K，`kstack` 为空；`restore_trap_context` 消费现场并允许当前调度栈恢复，该栈仍归调度器并在下一次用户 trap 回收；内核 trap 继续带栈保存；写回保留两种所有权 | K-01、P-01、A3/C8-09 | O2 |
+| P-01 | slow path 对所有 trap 都保存到 `current_task`（`modules/trampoline/src/arch/riscv/mod.rs:83-173`） | 读保存的 `SPP`/原因：用户 trap（同步异常或中断）取 K，按 K-02 无栈保存，再按异常/中断传 `raw_trap_entry(0/1,0)`；内核 trap 保存到当前任务并保留其栈；保留 fast path 1024；保持 `IN_KERNEL` 更新前读值、第二参数恒 0 | K-01、K-02、A3/C8 | O2 |
 | T-01 | Thread 恢复和协程返回已有基础实现，C8 调整栈/IRQ 交接 | 核对 `restore_thread_context` 不提前开中断；线程返回包装和未来初始 Thread 启动包装调用 `resume_current_thread()`；协程内 resched 后线程上下文恢复后要求 `context_type` 回到 `Coroutine`，C8 在 poll 返回后检查；活动栈不提前释放；O2/O3 不新增初始 Thread | A2、K-01、C8-04/C8-10 | O2/O3 验证 |
 | H-01 | 无 handler；`new_handler` 已删除；`new_ktask` 是 async（`modules/executor/src/executor.rs:983-1008`） | 每 CPU 创建 handler：用现有 Future 入口包装 `trap_handler(null)`，在同步初始化中用 `block_on` 调 `new_ktask`；初始 `Coroutine`、状态 `Ready`/`Blocked`、初始 pid=0、优先级最高、初始中断状态关中断；保存 Arc；`register_trap_handler` 并检查返回值 | C8 handler API、复用的 `block_on`/Future 入口 | O3 |
 | H-02 | `TrapInfo::handle` 仍 `block_on(vsched2_trap_handle)`（`modules/trampoline/src/vsched2/mod.rs:383-393`） | 改为非阻塞：O3 初始所有现有请求返回 `1`；委派路径把请求入队，不创建任务、不分配、不等待 OS 锁；`0` 路径保留接口能力；不保留 `new_handler` 或异常返回到旧阻塞路径 | S-01、D-03 已决定 | O3 |
@@ -69,7 +69,7 @@ applies_to:
 
 ### trap 分类与写回
 
-- 用户同步异常选择 K、内核异常/中断选择当前任务，不能只靠 `trap_entry` 的第二参数区分；OS 在调用 `raw_trap_entry` 前必须保留正确的 trap 前域。
+- 用户 trap（同步异常或中断）选择 K、内核 trap 选择当前任务，不能只靠 `trap_entry` 的第二参数区分；OS 在调用 `raw_trap_entry` 前必须保留正确的 trap 前域。用户态发生、由内核处理的中断必须以 `trap_type=1` 走 K；`privilege == 1` 的在用户态处理中断仍是未实现项。
 - 当前 `slow_path_entry` 直接对 `current_task()` 调用 `set_stack_ctx`；用户分支改为 K 后，必须保证 K 在保存前没有旧现场，并使用不取栈的保存路径；不能为 K 调用会取走当前内核栈的 `set_stack_ctx`。内核 trap 分支继续带栈保存。C8-09 的现场/栈交接必须在 O2 中落实，不能用编译结果代替。
 - 用户与内核 trap 都会经过 C8 的 `prepare_trap_stack` 并更换 `sscratch` 的预保存栈；用户路径不把旧调度器栈交给 K。不要为了验证“用户路径无栈”而断言调度器 `current_stack` 为空：trap 入口会先把本次预保存栈设为当前调度栈。验证点应是 K 没有 `kstack`、未调用 `set_stack_ctx`。
 - Q-015 决定的写回必须在 `complete_trap` 之前完成；请求副本和原任务保存现场之间的写回通过独立内部接口，不能用 `set_stack_ctx`，也不能把 `TrapInfo` 的 Box 指针传给子服务任务。
