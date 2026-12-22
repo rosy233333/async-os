@@ -14,7 +14,7 @@ applies_to:
 
 # B3：trap/idle 组的改动清单与依赖（O2/O3/O4）
 
-> 差异编号沿用 [B1](b1-path-mapping.md)，接口见 [B2](b2-interface-changes.md)，验证见 [B4](b4-validation.md)。基线是 C8 `c3ac7fc` 和 OS C8 B-API；旧 C7 `5cad8c6`/`9bf783f` 记录只作历史。O2 的 K-01/K-02/P-01 已实施并完成编译，O3/O4 尚未改代码。12/22 审阅后，D-01、D-02、D-03、H-01 和 K 初始状态均已决定，B1–B4 已评审；本文件已补入 C8-04/09/10 的设计增量（已确认）。C9 的 idle 入口尚未到达。
+> 差异编号沿用 [B1](b1-path-mapping.md)，接口见 [B2](b2-interface-changes.md)，验证见 [B4](b4-validation.md)。基线是 C8 `c3ac7fc` 和 OS C8 B-API；旧 C7 `5cad8c6`/`9bf783f` 记录只作历史。O2/O3 已实施并完成编译，O4 尚未开始。O3 的首轮 `SMP=1` 试运行被内核任务 pid=1 与 C8 进程表内核项 pid=0 的不一致阻塞，T05/B-RUN 未通过，详见 [B4](b4-validation.md)。12/22 审阅后，D-01、D-02、D-03、H-01 和 K 初始状态均已决定，B1–B4 已评审；本文件已补入 C8-04/09/10 的设计增量（已确认）。C9 的 idle 入口尚未到达。
 
 ## 12/22 审阅后的决定
 
@@ -22,6 +22,7 @@ applies_to:
 - **K 初始状态已决定**：K 创建/登记前不要求 `Running`，只要求不是 `Exited`；`register_shadow_task` 成功后由调度模块把它设为 `Running`。
 - **H-01 已决定**：同步初始化路径用 [vsched2/mod.rs 的 `block_on`](../../../../modules/trampoline/src/vsched2/mod.rs)（`block_on` 在该文件的第 678 行）调用异步 `new_ktask`，不新增同步任务构造器。handler 的初始中断状态设为关中断；恢复协程按其保存的中断状态恢复，不依赖恢复时强制开中断。
 - **D-03 已决定**：O3 初始版本把所有现有 trap 请求都交给子服务任务，`TrapInfo::handle` 返回 `1`；`0` 内联路径保留接口能力。未来工作见文末。
+- **S-03 的 `task=None` 归属（用户确认）**：内核外部中断没有用户现场，子服务任务按内核空间处理（`KERNEL_EXECUTOR`，pid=0）；带 `task` 的请求仍按原任务 pid 选择目标 vspace。
 
 ## 已决定：D-02 请求槽形状与现场写回（Q-015）
 
@@ -53,7 +54,7 @@ applies_to:
 | H-02 | `TrapInfo::handle` 仍 `block_on(vsched2_trap_handle)`（`modules/trampoline/src/vsched2/mod.rs:383-393`） | 改为非阻塞：O3 初始所有现有请求返回 `1`；委派路径把请求入队，不创建任务、不分配、不等待 OS 锁；`0` 路径保留接口能力；不保留 `new_handler` 或异常返回到旧阻塞路径 | S-01、D-03 已决定 | O3 |
 | S-01 | 无全局请求队列 | 增加固定容量静态队列；槽字段保留 `TrapFrame`、`task`、`is_shadow`（Q-015 已决定），用 `size_of`/编译期断言核对，容量按 A3 的 `CPU_NUM × 256`（OS 用 `axconfig::SMP`，构建仍需保证 `SMP=CPU_NUM`）；补内部现场写回接口 | H-02、A3/Q-012、Q-015 | O3 |
 | S-02 | 无派发任务、无内核服务阻塞队列 | 初始化时分配一个全局内核阻塞队列号；创建一个全局派发任务并保存引用和队列号；任务在队列上等待，排空后重新阻塞；从请求队列取一项后释放队列锁再创建/等待；handler 在释放队列锁后调用 `wake` | S-01、C8 block queue API、Q-012 | O3 |
-| S-03 | 无按目标 vspace 创建的一次性子服务任务；现有 `Executor::new_ktask` 是 async 且不自动发布（`modules/executor/src/executor.rs:983-1008`） | 派发任务根据 `task` 的 pid 查 `PID2PC` 取得目标 `Executor`，创建只处理本请求的子服务任务并发布；`task=None` 时按内核空间处理（此归属需在 B/C 评审中确认）；保存必要 Arc，避免排队/在途任务被释放；调度器只接受新任务的首次发布 | S-02、A3/Q-007/Q-012 | O3 |
+| S-03 | 无按目标 vspace 创建的一次性子服务任务；现有 `Executor::new_ktask` 是 async 且不自动发布（`modules/executor/src/executor.rs:983-1008`） | 派发任务根据 `task` 的 pid 查 `PID2PC` 取得目标 `Executor`，创建只处理本请求的子服务任务并发布；`task=None` 时按内核空间处理（用户已确认）；保存必要 Arc，避免排队/在途任务被释放；调度器只接受新任务的首次发布 | S-02、A3/Q-007/Q-012 | O3 |
 | S-04 | 无子服务任务完成发布和失败路径 | 子服务任务在结束前调用一次 `complete_trap(task, is_shadow)`；`false` 不重试；队列满由 `handle` 返回 `-1`；入队后创建失败 panic；请求和任务的生命周期覆盖到完成发布；不能让 handler/派发任务重复发布 | S-03、C8 complete API、A3 I-09/I-12 | O3 |
 | L-01 | C7/C8 没有 `idle_entry`/`register_idle_task`；旧 `SCHEDULER_WAIT_CONTEXT` 槽为空 | 等 C9 提供后创建每 CPU idle、设置 pid/优先级、包装 `async move { idle_entry() }` 并登记；不得用旧等待上下文替代 | C9、A4 | O4（未开始） |
 | L-02 | 无 idle 路径；timer/初始化顺序只有平台基础设施 | C9 到达后核对主/次核登记、实际 `cpu_id`、开中断顺序和每核 timer 唤醒；当前仅保留核对点 | L-01、C8/C9、A4 | O4（未开始） |
@@ -107,7 +108,7 @@ C8 + O2/O3 ─────> 普通 trap/K 恢复和 T-01 的运行验证（B-RUN
 - O2 的编译顺序是 K-01 → K-02 → P-01；C8 已解除 K 的初始 `Coroutine` 登记检查；K 的无栈现场保存和内核 trap 的带栈保存必须在 P-01 中分开。
 - O3 的编译顺序是 H-01 → H-02 → S-01 → S-02 → S-03 → S-04；O3 初始全部返回 `1`；请求槽保留 `TrapFrame` 副本并补内部写回接口。T-01 是 O2/O3 共用的保存/返回契约，按 B4 验证。
 - O4 被 C9 完全阻塞；当前 C8 pin 没有 idle 入口，不能生成/编译 O4 所需 API。
-- C8 只解决了上游接口和调度循环；OS 的 K/handler/队列尚未实现，O2/O3 的可交付范围仍以编译和静态核对为限，不能提前声称 T05 通过。
+- C8 只解决了上游接口和调度循环；OS 的 K/handler/队列已实现并完成编译，但 T05/B-RUN 未通过（当前受内核任务 pid=1 的调度前置问题阻塞）。O2/O3 的编译和静态核对结果不等于 trap 运行验证。
 
 ## 可独立编译和验证的边界
 
@@ -125,7 +126,7 @@ C8 + O2/O3 ─────> 普通 trap/K 恢复和 T-01 的运行验证（B-RUN
 ## 需保留或暂不混用的旧代码
 
 - `TaskInner::new_user`/`utrap_frame` 是 A2 标记的旧用户任务表示；A5 前可能仍有调用点，不能把它们当作 K/idle 的构造路径或用于验证用户来源 trap。当前 `Task::is_kernel` 恒为真（`modules/trampoline/src/vsched2/mod.rs:214-216`），不能据此把旧用户任务当目标用户任务库。
-- 当前 `vsched2_trap_handle`/`block_on` 仍是旧路径；O3 不能为了通过编译调用它作为 handler 的阻塞回退。`Context::into_user_context` 已由 C8 删除、OS 已移除，不能再作为用户恢复路径。
+- 旧的 `vsched2_trap_handle` 已删除；`block_on` 现在只用于初始化期任务创建，不能再作为 handler 的处理路径。`Context::into_user_context` 已由 C8 删除、OS 已移除，不能再作为用户恢复路径。
 - `SCHEDULER_WAIT_CONTEXT` 的旧等待路径在 C7/C8 已拒绝无 idle 运行；O4 不得通过恢复它来规避 C9。
 - C8 的 `trap_entry` 仍要求该 CPU 的 K 和 handler 已登记；K 现场和线程恢复必须遵守 C8-09/10，本组不修改 vsched2，也不以绕过失败断言的方式宣称 trap 可运行。
 

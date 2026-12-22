@@ -12,7 +12,7 @@ applies_to:
 
 # A3：trap 入口、K 与 handler
 
-> 目标设计，不是现状。trap 入口参数、K 的取得、handler 登记和子服务任务语义以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 [trap 设计](../../../../vsched2/doc/design/trap.md) 为准。本文只决定 OS 侧实现。Q-001/Q-002/Q-010 已由 vsched2 `884115f`–`8181e14` 的 Q-072/Q-075/Q-078/Q-073 关闭；Q-012 已按下方可选方向 2 关闭：handler 不创建子服务任务，只把请求交给全局请求队列，由单个专用内核服务任务在 handler 外创建；该任务使用调度器阻塞队列等待多个 handler 的唤醒。A3 已于 2026-12-22 通过组评审并标为 `decided`；C8 已到达并同步，运行仍等 B-RUN。
+> 目标设计，不是现状。trap 入口参数、K 的取得、handler 登记和子服务任务语义以 vsched2 的 [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) 和 [trap 设计](../../../../vsched2/doc/design/trap.md) 为准。本文只决定 OS 侧实现。Q-001/Q-002/Q-010 已由 vsched2 `884115f`–`8181e14` 的 Q-072/Q-075/Q-078/Q-073 关闭；Q-012 已按下方可选方向 2 关闭：handler 不创建子服务任务，只把请求交给全局请求队列，由单个专用内核服务任务在 handler 外创建；该任务使用调度器阻塞队列等待多个 handler 的唤醒。A3 已于 2026-12-22 通过组评审并标为 `decided`；C8 已到达并同步，O3 已实现并完成编译，运行仍等 B-RUN。
 >
 > **依据**：vsched2 设计基线 `merge-18` / `5e50625`；接口补充至 `bd6acc9` / tag `context-and-stack-model`（[Q-072–Q-078](../../../../vsched2/doc/questions.md)；协程/栈语义见 [task-model#任务上下文](../../../../vsched2/doc/design/task-model/design.md#任务上下文)）。其中 [Q-071](../../../../vsched2/doc/questions.md) 在 `5e50625` 将 `TrapWaitQueue` 移出 `Scheduler`，因此本文按 per-CPU 内核私有队列描述 handler，不按 `Scheduler` 成员描述。
 
@@ -30,6 +30,8 @@ applies_to:
 > - K 恢复时调度器不读取 `K.thread_stack()`；`run_shadow_task` 以当前内核调度栈为恢复载体，`restore_trap_context()` 复制并消费 K 的现场后返回用户。该调度栈仍归调度器栈池，K 不持有它；不在 `sret` 前释放，下一次用户 trap 才回收。K 现场不复用原预保存帧。
 > - 内核任务被 trap 仍使用 `set_stack_ctx` 把原执行栈交给该任务；该路径保留执行栈，不能套用 K 的无栈现场规则。
 > - OS 需要两种内部保存路径：内核任务的带栈保存，以及 K 的无栈完整现场保存。现场写回接口必须对两者都保留原栈所有权。
+
+> **12/22 O3 实施同步**：O3 的 handler、全局请求队列、服务派发任务、一次性子服务任务、非阻塞 `TrapInfo::handle` 和 Q-015 现场写回已实现并通过 1/4 核编译。`task=None` 的内核外部中断按用户确认走内核空间（pid=0）。中断源清源按用户 12/22 指示在进入 `trap_entry` 前完成，不留给服务任务：现有定时器路径已在 `slow_path_entry` 中先 disarm，服务任务按普通可中断内核任务运行；外部中断的 PLIC ack 仍是平台 TODO，接入时必须沿用该顺序。T05/B-RUN 未通过，首轮 `SMP=1` 试运行被既有内核任务 pid=1 的调度问题阻塞，详见 [B4](../../analysis/os-adaptation/trap-idle/b4-validation.md)。
 
 ## 问题/目标/非目标
 
@@ -88,6 +90,8 @@ C6 及之前的 `trap_handler(scheduler)` 仍接收 `Scheduler` 指针；C7 `5ca
 `SPP` 从已保存的 `TrapFrame.sstatus` 读取（bit 8）；不要用 `raw_trap_entry` 的第二个参数区分用户/内核——两者 trap 后都是 S-mode，必须是 0。用户态/内核态的区分由 `trap_entry` 读取**更新前**的 `IN_KERNEL` 完成，OS 不新增 `from_user` 参数，也不在 trap 入口修改 `IN_KERNEL`。
 
 这里要区分两个“用户态中断”概念：`SPP == 0` 且 `scause` 为中断，表示中断**发生在用户态、由内核处理**，必须走 K 路径；而 `privilege == 1` 表示中断**在用户态处理**，本轮仍不支持，C8 的 `trap_entry` 会断言 `privilege == 0`。
+
+**中断源清源约束**：中断源必须在进入 `trap_entry` 前解除本核的 pending 状态，不能留到服务/子服务任务中，否则服务任务重新开中断时可能立即再次进入同一中断。当前定时器路径在 `slow_path_entry` 调用 `raw_trap_entry` 前通过 `set_oneshot_timer(u64::MAX)` 清 `sip.STIP`，业务 handler 在服务任务中重装下一次 timer；外部中断的 PLIC ack 仍是平台 TODO，接入时必须遵守同一顺序。
 
 **trap 入口有两类独立的栈动作**：
 
@@ -194,7 +198,7 @@ Q-012 采用可选方向 2：**不在 handler 内创建子服务任务**。`Trap
 - **执行域**：handler 与派发任务都是内核任务，并在内核态执行、使用内核映射的那一份调度器阻塞队列，不是各用户进程的用户态阻塞队列；阻塞队列号由 OS 初始化时分配。该用法是调度器阻塞 API 的一个固定内核服务等待，不改变 Q-011/[A2](a2-task-state-action.md) 对一般 OS 等待对象使用 Waker 的结论。C7 代码已存在；handler 是否在所有入口都保持内核执行仍属于 C8/B-RUN 联调检查项。
 - **所有权与生命周期**：入队成功后请求归队列所有，handler 返回后不再访问；`TrapInfo` 的 Box 仍按本文的生命周期规则释放。请求内容必须自包含，不持有 `TrapInfo` 指针；队列、派发任务和子服务任务对原任务/进程的生命周期保证延续到子服务任务调用 `complete_trap`（I-12/Q-056）。派发任务把请求转交子服务任务后，仅由子服务任务调用一次 `complete_trap`；派发任务不发布、不等待完成。
 - **失败**：请求队列满或没有空槽时，`handle` 在转移所有权前返回 `-1`，不留下半入队请求；handler 按契约暂时 panic。入队成功后的子服务任务创建失败由派发任务作为内核错误 panic；接口没有异步失败回执，不能用虚假的 `complete_trap` 代替处理完成。这是已经接受的资源耗尽失败路径，不以阻塞换取等待空间。
-- **vspace**：派发任务不切换 vspace；对于带原任务的请求，它从原任务的 pid 取得目标 vspace，通过 OS 内部同步创建路径创建属于目标 vspace 的子服务任务。handler 不因派发请求切换 vspace。
+- **vspace**：派发任务不切换 vspace；对于带原任务的请求，它从原任务的 pid 取得目标 vspace，通过 OS 内部同步创建路径创建属于目标 vspace 的子服务任务。`task=None` 的内核外部中断没有用户现场，按内核空间（pid=0）处理。handler 不因派发请求切换 vspace。
 - **跨仓边界**：本方案不改变 vsched2 的 `TrapInfo::handle` 签名、`0`/`1`/`-1` 返回值或 `complete_trap` 语义；只把 OS 内部创建时机后移到派发任务。C7 `5cad8c6` 的 `handle_item` 在 `handle` 返回后立即 `dealloc` 请求并检查返回值，不检查子服务任务是否已经创建，因此“返回 `1` 时只需保证最终处理、不要求子任务已存在”与当前代码一致。C7/C8 的 trap 运行仍等 OS 的 O2/O3/B-RUN；C7 文档仍用“handle 创建子服务任务”的描述，建议与合作者同步措辞，不影响 ABI。
 
 ### 子服务任务的构造（Q-007/Q-012）
@@ -364,7 +368,7 @@ Q-012 的背景是：`TrapInfo::handle` 在 handler 内被调用，handler 运�
 | `TrapItem.is_shadow` | 无 | vsched2 内部标记 | handler 判断 K 与普通内核任务 |
 
 ## 未决 Q 与风险
-Q-001/Q-002/Q-007/Q-010/Q-012/Q-015 已关闭。A3 已于 2026-12-22 通过组评审；C8 已到达，以下是实现风险和运行验证边界，B-RUN 尚未完成。
+Q-001/Q-002/Q-007/Q-010/Q-012/Q-015 已关闭。A3 已于 2026-12-22 通过组评审；C8 已到达，O3 已实现并完成编译，以下是实现风险和运行验证边界；B-RUN 尚未完成，首轮试运行被内核任务 pid=1 的调度前置问题阻塞。
 
 | 风险 | 内容 | 影响 |
 |---|---|---|

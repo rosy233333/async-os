@@ -24,7 +24,7 @@ status: decided
 
 ## 路径与验证矩阵
 
-生成入口已由 O0 提供。按 A1 准备固定版本的检出并生成产物后，从 OS 根目录运行 `SMP=1 make run A=apps/coroutine_test`；`CPU_NUM` 可省略，由 Makefile/生成脚本取 `SMP`，显式同时传入时仍必须相等。换 `A=apps/thread_test`，随后把 `SMP` 改为 4。当前只完成了生成和编译；OS 初始化任务已通过 `thread_exit` 进入 C8 调度器，但 B-RUN 尚未执行，该入口沿用[原测试分析](../../analysis/os-adaptation/test-plan.md)。
+生成入口已由 O0 提供。按 A1 准备固定版本的检出并生成产物后，从 OS 根目录运行 `SMP=1 make run A=apps/coroutine_test`；`CPU_NUM` 可省略，由 Makefile/生成脚本取 `SMP`，显式同时传入时仍必须相等。换 `A=apps/thread_test`，随后把 `SMP` 改为 4。当前已生成并编译；O2/O3 接线已落地，OS 初始化任务已通过 `thread_exit` 进入 C8 调度器；O3 首轮试运行被内核任务 pid=1 的调度前置问题阻塞，B-RUN 尚未通过，该入口沿用[原测试分析](../../analysis/os-adaptation/test-plan.md)。
 
 | 编号 / 前置 | 操作 | 判据 |
 |---|---|---|

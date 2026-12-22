@@ -23,17 +23,17 @@ status: active
 
 ## 当前状态（2026-12-22）
 
-**阶段 C：内核任务组 O0/O1 已完成 B-API 生成与编译；A3/A4 设计已通过；B-API 已切至 C8；OS 初始化流已通过 `thread_exit` 进入调度器，运行验收仍待 B-RUN。**
+**阶段 C：内核任务组 O0/O1 已完成 B-API 生成与编译；A3/A4 设计已通过；B-API 已切至 C8；OS 初始化流已通过 `thread_exit` 进入调度器；O2/O3 已实现并完成 1/4 核编译，O3 首轮试运行被内核任务 pid=1 的调度前置问题阻塞，运行验收仍未通过。**
 
 | 范围 | 已完成/当前 | 下一步或阻塞 |
 |---|---|---|
 | 设计核对 | A1/A2/A7 已于 2026-12-21 通过，A3/A4 已于 2026-12-22 通过，状态均为 `decided`；Q-012 已按 A3 方向 2 关闭 | A2/A3 已补入 C8-04/09/10 的 K/线程/返回契约并确认；A3/A4 运行验证等 B-RUN |
-| 上游调度器 | 合作者 `c3ac7fc` 提供 C1–C8；C8 无接口 tag，OS 的 K 已接入、handler 尚未接入 | 实现 O3 后完成 B-RUN；C9 未到 |
+| 上游调度器 | 合作者 `c3ac7fc` 提供 C1–C8；C8 无接口 tag，OS 的 K、handler、请求队列、派发任务和子服务已接入；O3 首轮试运行在 C8 `switch_vspace(1)` 被阻塞 | 先处理内核任务 pid=1 的调度前置问题，再补 B-RUN；C9 未到 |
 | vDSO 与构建 | 模板和 vsched2 helper 都是 `dca791d9`；C8 B-API 已重生成并核对（57 导出、8 vtable、47 函数），1/4 核编译通过；generator 的 host `RUSTFLAGS` 泄漏已修 | C9 改接口时继续重新生成；T01/T02 的运行或调用样例部分在 C8 后继续 |
-| B/C 与验证 | B1–B4（O0/O1）已评审，O0/O1 的 [C0](kernel-task/c0-slices.md) 已批准；trap/idle 组 A3/A4 已通过，[B1–B4](../../analysis/os-adaptation/README.md) 已 `reviewed`，[C0](trap-idle/c0-slices.md) 已批准；C8 设计增量已确认，O2 已实现并完成 1/4 核编译；运行和线程栈未跑 | 实现 O3 后补 B-RUN 真实测例 |
+| B/C 与验证 | B1–B4（O0/O1）已评审，O0/O1 的 [C0](kernel-task/c0-slices.md) 已批准；trap/idle 组 A3/A4 已通过，[B1–B4](../../analysis/os-adaptation/README.md) 已 `reviewed`，[C0](trap-idle/c0-slices.md) 已批准；C8 设计增量已确认，O2/O3 已实现并完成 1/4 核编译；O3 试运行被内核任务 pid=1 阻塞，B-RUN 未通过 | 处理该运行阻塞并补 B-RUN 真实测例 |
 | 阻塞/限制 | Q-012 已关闭（服务派发任务/请求队列）；Q-014 的内核路径已定、用户映射留给 A5；用户来源 trap 和完整用户调度器不列入本周 | 不在本周通过改写影子任务模型解除 K 同核限制 |
 
-O0/O1 的编译目标已于 12/21 提前完成；A3/A4 已于 12/22 通过组评审；B-API 已切至 C8 `c3ac7fc` 并完成 1/4 核重生成/编译（无接口 tag）。trap/idle 组的 B1–B4 已 `reviewed`、C0 已批准，Q-015 已关闭；C8 的 K 初始 Coroutine 检查已解除。OS 初始化流已通过主核 `arch_boot::rust_entry` 和副核 `arch_boot::rust_entry_secondary` 的 `thread_exit` 进入 C8 调度器；A2/A3/B/C 的 C8-04/09/10 设计增量已确认，O2 已实现并完成 1/4 核编译，O3 和 B-RUN 未完成，不能用编译通过替代运行验证。下面七天表保留原排期。
+O0/O1 的编译目标已于 12/21 提前完成；A3/A4 已于 12/22 通过组评审；B-API 已切至 C8 `c3ac7fc` 并完成 1/4 核重生成/编译（无接口 tag）。trap/idle 组的 B1–B4 已 `reviewed`、C0 已批准，Q-015 已关闭；C8 的 K 初始 Coroutine 检查已解除。OS 初始化流已通过主核 `arch_boot::rust_entry` 和副核 `arch_boot::rust_entry_secondary` 的 `thread_exit` 进入 C8 调度器；A2/A3/B/C 的 C8-04/09/10 设计增量已确认，O2/O3 已实现并完成 1/4 核编译；O3 首轮试运行在 C8 `switch_vspace(1)` 处被内核任务 pid=1 的调度前置问题阻塞，B-RUN 尚未通过，不能用编译通过替代运行验证。下面七天表保留原排期。
 
 ## 1. 起点与优先讨论的问题
 
@@ -69,7 +69,7 @@ O0/O1 的编译目标已于 12/21 提前完成；A3/A4 已于 12/22 通过组评
 | 日期 | async-os 当日重点 | 当日可检查的产出与验证 |
 |---|---|---|
 | D1 · 12/21 | 开始 A1 和 [A7](../../design/os-adaptation/a7-test-build.md) 评审，核对三仓版本、生成路径与模板变化；列出 A2 差异。 | 记录 B-API、Q-013/014 的证据缺口及最小内核 app，不等待 C6。 |
-| D2 · 12/22 | 完成内核任务组 A1/A2/A7 评审及 O0/O1 的 B1–B4、C 切片评审；A3/A4 通过组评审并切换 B-API；核对 A5/A6 内核边界；起草 trap/idle 组 B/C，并按审阅意见调整。 | O0/O1 具备实施输入；A3/A4 状态为 `decided`；C8 B-API 已重生成/编译；trap/idle 组 B1–B4 为 `reviewed`，C0 已批准，Q-015 已关闭；OS 初始化任务经 `thread_exit` 进入调度器；C8 设计增量已确认，O2 已实现并完成 1/4 核编译，下一步 O3 与 B-RUN。 |
+| D2 · 12/22 | 完成内核任务组 A1/A2/A7 评审及 O0/O1 的 B1–B4、C 切片评审；A3/A4 通过组评审并切换 B-API；核对 A5/A6 内核边界；起草 trap/idle 组 B/C，并按审阅意见调整。 | O0/O1 具备实施输入；A3/A4 状态为 `decided`；C8 B-API 已重生成/编译；trap/idle 组 B1–B4 为 `reviewed`，C0 已批准，Q-015 已关闭；OS 初始化任务经 `thread_exit` 进入调度器；C8 设计增量已确认，O2/O3 已实现并完成 1/4 核编译，O3 首轮试运行被内核任务 pid=1 的调度前置问题阻塞，下一步先处理该阻塞再补 B-RUN。 |
 | D3 · 12/23 | O0 生成与校验，O1 适配 Irq、Task、状态/action。 | 目标是生成和编译；按 A7 核对 unsafe API、日志与布局。可启动时立即尝试首任务。 |
 | D4 · 12/24 | O1 收尾，完成锁序复核和 Waker 生命周期检查；核对实际发布的 C8 或更早 B-RUN。 | 有可运行版则测单核 yield、线程、提前/重复唤醒和退出；否则提交编译结果及最小阻塞场景。 |
 | D5 · 12/25 | O2/O3 对接 K、handler 与内核来源 trap；不验收用户来源 trap。 | 分列保存、委派、唯一完成和恢复的证据；C8 到达后重生成并回归，不强求当天全通。 |

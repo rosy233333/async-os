@@ -16,14 +16,11 @@ applies_to:
 
 # B1：trap/idle 组的路径映射（O2/O3/O4）
 
-> 范围：A3、A4 对应的 trap/K、handler/服务派发和 idle 路径，即 O2/O3/O4。基线：vsched2 B-API C8 `c3ac7fc`（无 `sched-api-*` tag），async-os O0/O1 已完成并在 C8 上编译；旧 C7 `5cad8c6` 记录只作历史。本文已按 2026-12-22 用户审阅意见收束，并补入 C8-04/09/10 对 K 现场、线程恢复和协程返回的影响（C8 增量已确认）。C9 的 idle 入口尚未到达；用户来源 trap 的运行验收、A5 用户任务库和 A6 接收队列不在本组。测试映射见 [B4](b4-validation.md)，接口见 [B2](b2-interface-changes.md)，依赖与设计补充项见 [B3](b3-change-inventory.md)。
+> 范围：A3、A4 对应的 trap/K、handler/服务派发和 idle 路径，即 O2/O3/O4。基线：vsched2 B-API C8 `c3ac7fc`（无 `sched-api-*` tag），async-os O0/O1 已完成并在 C8 上编译；旧 C7 `5cad8c6` 记录只作历史。本文已按 2026-12-22 用户审阅意见收束，并补入 C8-04/09/10 对 K 现场、线程恢复和协程返回的影响（C8 增量已确认）。O2/O3 已实现并完成编译；O3 首轮 `SMP=1` 试运行被内核任务 pid=1 的调度前置问题阻塞，T05/B-RUN 未通过，详见 [B4](b4-validation.md)。C9 的 idle 入口尚未到达；用户来源 trap 的运行验收、A5 用户任务库和 A6 接收队列不在本组。测试映射见 [B4](b4-validation.md)，接口见 [B2](b2-interface-changes.md)，依赖与设计补充项见 [B3](b3-change-inventory.md)。
 
 ## 现状与目标
 
-当前 C8 B-API 已提供 `register_shadow_task`、`current_shadow_task`、`register_trap_handler`、`complete_trap` 和同步的 `trap_handler`，但 OS 还没有调用它们。`init_vsched2` 仍只创建 boot task 并调用 `kernel_init_main`（`modules/trampoline/src/vsched2/mod.rs:690-706`），
-slow path 仍把 trap 保存到 `current_task`（`modules/trampoline/src/arch/riscv/mod.rs:83-173`），
-`TrapInfo::handle` 仍用 `block_on` 执行旧的异步处理（`modules/trampoline/src/vsched2/mod.rs:370-406`）。
-C8 的 `trap_entry` 已解除普通 trap 的临时门禁，但仍要求本 CPU 的 K 和 handler 已登记（`vsched2@c3ac7fc src/main_loop.rs:83-120`）；OS 目前没有 K/handler，所以 O2/O3 仍需先完成本组的创建、保存和登记接线，运行验收待 O2/O3/B-RUN。
+以下记录的是 O2/O3 实施前的基线：C8 B-API 已提供 `register_shadow_task`、`current_shadow_task`、`register_trap_handler`、`complete_trap` 和同步的 `trap_handler`，当时 OS 还没有调用它们；`init_vsched2` 只创建 boot task 并调用 `kernel_init_main`，slow path 只把 trap 保存到 `current_task`，`TrapInfo::handle` 用 `block_on` 执行旧的异步处理。O2 已补上 K、无栈现场和 trap 分类，O3 已补上 handler、请求队列、派发任务和子服务任务。C8 的 `trap_entry` 已解除普通 trap 的临时门禁，但仍要求本 CPU 的 K 和 handler 已登记（`vsched2@c3ac7fc src/main_loop.rs:83-120`）。
 
 目标路径是 A3/A4 的路径：
 
@@ -73,7 +70,7 @@ OS 侧的现有约束：
 
 ### H-01 handler 创建、登记和运行入口
 
-当前没有 handler 路径，`new_handler` 已由 C7 删除。C7/C8 要求 OS 为每个 CPU 创建并登记一个 handler，登记成功会校验内核任务、初始 `Thread`/`Coroutine`、优先级范围及 `Ready`/`Blocked` 状态，并把它置为 `Blocked`（C8 的 `src/api.rs`、`src/trap_handler.rs`）。
+O2/O3 实施前没有 handler 路径，`new_handler` 已由 C7 删除；O3 已创建并登记每 CPU handler。C7/C8 要求 OS 为每个 CPU 创建一个 handler，登记成功会校验内核任务、初始 `Thread`/`Coroutine`、优先级范围及 `Ready`/`Blocked` 状态，并把它置为 `Blocked`（C8 的 `src/api.rs`、`src/trap_handler.rs`）。
 
 OS 侧必须补上：
 
@@ -85,23 +82,23 @@ OS 侧必须补上：
 
 ### H-02 `TrapInfo::handle` 与委派
 
-当前 `TrapInfo::handle` 仍调用 `block_on(vsched2_trap_handle(...))` 并返回 `0`（`modules/trampoline/src/vsched2/mod.rs:370-406`），`vsched2_trap_handle` 的 syscall、缺页和中断处理都是 async 函数（`:421-538`；`modules/syscall/src/trap.rs:43-57`；`modules/trampoline/src/trap_api.rs:34`）。目标是 handler 内不阻塞：
+O3 实施前 `TrapInfo::handle` 仍调用 `block_on(vsched2_trap_handle(...))` 并返回 `0`；`vsched2_trap_handle` 的 syscall、缺页和中断处理都是 async 函数。现在 `handle` 只把请求复制入队并返回 `1`（队列满返回 `-1`），旧 `vsched2_trap_handle` 已删除。目标是 handler 内不阻塞：
 
 - `0`：内联处理，handler 发布原任务；
 - `1`：请求复制入队，handler 不发布，后续由子服务任务调用 `complete_trap`；
 - `-1`：入队前失败，由 C7/C8 按约定处理。
 
-现有 `vsched2_trap_handle` 的入口仍直接使用旧用户任务及其 `utrap_frame`（如 `:449-457`），不能直接放进新 handler；A3 的 K 路径和 A5 的目标用户任务库需要替代这条旧处理路径。当前所有实际 trap 处理函数均为 async；按 12/22 审阅意见，O3 初始版本把所有请求都交给子服务任务，`0` 内联路径保留为接口能力。未来工作：分析当前 syscall 处理流程哪些实际不阻塞；实际不阻塞的保留现有 `block_on` 实现，会阻塞的交给子服务任务（见 B3 后续工作）。
+旧入口直接使用旧用户任务及其 `utrap_frame`，不能直接放进新 handler；O3 已把处理逻辑移到子服务任务并改为对保存现场副本处理，A3 的 K 路径和 A5 的目标用户任务库仍负责最终用户任务语义。当前所有实际 trap 处理函数均为 async；按 12/22 审阅意见，O3 初始版本把所有请求都交给子服务任务，`0` 内联路径保留为接口能力。未来工作：分析当前 syscall 处理流程哪些实际不阻塞；实际不阻塞的保留现有 `block_on` 实现，会阻塞的交给子服务任务（见 B3 后续工作）。
 
 ### S-01～S-04 请求队列、服务派发和子服务任务
 
-当前没有 Q-012 的请求队列、派发任务或子服务任务代码。可复用的现有基础设施是：
+O3 实施前没有 Q-012 的请求队列、派发任务或子服务任务代码；O3 已按本节的边界实现这些结构。可复用的现有基础设施是：
 
 - `Executor` 的异步内核任务构造 `new_ktask`（`modules/executor/src/executor.rs:983-1008`）和全局进程表 `PID2PC`（`:38-40`）；
 - 当前任务启动/入队 API `push_task_into_current` 的实际使用点 `spawn_raw`（`modules/executor/src/api.rs:61-92`）；
 - C7/C8 的调度器阻塞队列接口 `alloc_block_queue`、`block`/`block_async`、`wake`（`vsched2@c3ac7fc src/api.rs`）。
 
-目标边界见 A3：全局唯一的固定容量请求队列、一个不绑定 CPU 的派发任务、每个请求创建一个一次性子服务任务。队列槽大小/容量、满队列返回 `-1`、入队后创建失败 panic、释放队列锁后再唤醒、派发任务排空后再阻塞等规则已经由 Q-012 决定。当前没有实现这些结构；O3 的代码点和生命周期问题列在 B3 S-01～S-04。Q-015 已决定保留 `TrapFrame` 副本，只补内部现场写回接口。
+目标边界见 A3：全局唯一的固定容量请求队列、一个不绑定 CPU 的派发任务、每个请求创建一个一次性子服务任务。队列槽大小/容量、满队列返回 `-1`、入队后创建失败 panic、释放队列锁后再唤醒、派发任务排空后再阻塞等规则已经由 Q-012 决定。O3 已实现这些结构；当前状态、静态核对和 B-RUN 阻塞见 [B3](b3-change-inventory.md) 与 [B4](b4-validation.md)。Q-015 已决定保留 `TrapFrame` 副本，只补内部现场写回接口。
 
 ### T-01 线程恢复与协程返回（C8-04/C8-10）
 
@@ -115,7 +112,7 @@ OS 侧必须补上：
 
 ### L-01/L-02 idle
 
-C7/C8 已把 `SCHEDULER_WAIT_CONTEXT` 槽置空（C8 `src/api.rs` 中相应槽为空），旧等待路径在没有 idle 时会拒绝运行，但 C7/C8 都没有 `idle_entry`/`register_idle_task`（C9 尚未实现）。当前 OS 也没有 idle 创建/登记代码；`init_vsched2` 只创建 boot task。
+C7/C8 已把 `SCHEDULER_WAIT_CONTEXT` 槽置空（C8 `src/api.rs` 中相应槽为空），旧等待路径在没有 idle 时会拒绝运行，但 C7/C8 都没有 `idle_entry`/`register_idle_task`（C9 尚未实现）。当前 OS 也没有 idle 创建/登记代码；`init_vsched2` 已创建 K、handler 和派发任务，但尚未创建 idle。
 
 已有平台背景：主核注册 timer handler（`modules/runtime/src/lib.rs:281-312`），次核经 `platform_init_secondary` → `init_percpu`（`modules/runtime/src/mp.rs:10-30`、`modules/axhal/src/platform/riscv64_qemu_virt/mod.rs:14-23`）初始化本地 timer；`time::init_percpu` 用 `sbi_rt::set_timer(0)` 形成本地初始事件（`modules/axhal/src/platform/riscv64_qemu_virt/time.rs:55-62`）。A4 的 idle 创建、真实 `cpu_id` 读取和每核 timer 验证要等 C9 接口后再补，本轮不能开始 O4。
 
@@ -128,4 +125,4 @@ C7/C8 已把 `SCHEDULER_WAIT_CONTEXT` 槽置空（C8 `src/api.rs` 中相应槽�
 
 ## 评审重点
 
-K 的初始 `Coroutine` 登记已由 C8 解除阻塞；本组下一步是确认 C8-09 的无栈 K 保存/恢复和 C8-10 的线程恢复/协程返回契约，再按 [C0](../../../plans/0001-scheduler-adaptation/trap-idle/c0-slices.md) 进入 O2/O3。内联/委派策略已按 12/22 审阅意见决定为当前全部委派，并记录未来 syscall 分类工作；Q-015 的请求槽/写回决定见 B3。下一次实现前的检查见 [B4](b4-validation.md)。
+K 的初始 `Coroutine` 登记已由 C8 解除阻塞；O2/O3 已按 [C0](../../../plans/0001-scheduler-adaptation/trap-idle/c0-slices.md) 实现并完成编译，下一步是处理内核任务 pid=1 的调度前置问题并执行 B-RUN。内联/委派策略已按 12/22 审阅意见决定为当前全部委派，并记录未来 syscall 分类工作；Q-015 的请求槽/写回决定见 B3。验证状态见 [B4](b4-validation.md)。

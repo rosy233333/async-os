@@ -12,7 +12,7 @@ applies_to:
 
 # B4：trap/idle 组的验证映射（O2/O3/O4）
 
-> 验证编号和通过边界沿用 [A7](../../../design/os-adaptation/a7-test-build.md) 和 [A3](../../../design/os-adaptation/a3-trap-k-handler.md)/[A4](../../../design/os-adaptation/a4-idle.md)；本文件把 [B1](b1-path-mapping.md) 的差异编号映射到验证方式，不另定一套验收。本文件已按 2026-12-22 审阅意见评审；C8 B-API 已同步并完成 1/4 核编译，并已补入 C8-04/09/10 的验证项（C8 增量已确认）。**O2 已实现并完成编译，O3/O4 尚未开始**；首轮 B-API 的生成/编译记录在[首轮 B4](../kernel-task/b4-validation.md)。C8 已到达，但 OS 的 B-RUN 和 C9 的 idle 运行验证仍未执行，不能把下面的未来验证命令记成已通过。
+> 验证编号和通过边界沿用 [A7](../../../design/os-adaptation/a7-test-build.md) 和 [A3](../../../design/os-adaptation/a3-trap-k-handler.md)/[A4](../../../design/os-adaptation/a4-idle.md)；本文件把 [B1](b1-path-mapping.md) 的差异编号映射到验证方式，不另定一套验收。本文件已按 2026-12-22 审阅意见评审；C8 B-API 已同步并完成 1/4 核编译，并已补入 C8-04/09/10 的验证项（C8 增量已确认）。**O2/O3 已实现并完成编译，O4 尚未开始**；首轮 B-API 的生成/编译记录在[首轮 B4](../kernel-task/b4-validation.md)。O3 接线已落地，但 `SMP=1` 试运行在进入 C8 调度器时被内核任务 pid=1 的前置问题阻塞，T05/B-RUN 和 C9 的 idle 运行验证仍未执行，不能把下面的未来验证命令记成已通过。
 
 ## 差异到验证的映射
 
@@ -44,9 +44,9 @@ applies_to:
 |---|---|---|
 | C8 B-API 和 O0/O1 回归 | 首轮 [B4](../kernel-task/b4-validation.md) 的 `SMP=1/4` 生成和 `apps/coroutine_test`/`apps/thread_test` 构建；本组不重复记结果 | 已通过，不代表本组 |
 | O2 编译 | C8 pin、1/4 核、现有 app；检查 K 创建/登记、无栈/带栈保存分支、trap 入口和 `register_shadow_task` 调用 | 已完成：1/4 核 `coroutine_test`/`thread_test` 编译通过，见下方 O2 记录 |
-| O3 编译 | C8 pin、1/4 核、现有 app；检查 handler/队列/派发/完成调用和 T-01 返回路径；C8 库测试另行报告 | 待实现 |
+| O3 编译 | C8 pin、1/4 核、现有 app；检查 handler/队列/派发/完成调用和 T-01 返回路径；C8 库测试另行报告 | 已完成：1/4 核 `coroutine_test`/`thread_test` 编译通过，见下方 O3 记录 |
 | O4 编译 | 需要 C9 提供 idle API；当前不可编译 | **阻塞** |
-| T05/B-RUN | O2/O3 完成后实际 trap/委派/完成；用户来源 trap 另列 | **不可执行** |
+| T05/B-RUN | O2/O3 完成后实际 trap/委派/完成；用户来源 trap 另列 | **阻塞**：O2/O3 已接线；`SMP=1` 试运行在 C8 `switch_vspace(1)` 处 panic，见 O3 记录 |
 | T06/B-FULL | C9 后的 idle/无任务/clock/K Ready | **不可执行** |
 
 基线命令仍使用固定版本检出，例如：
@@ -58,7 +58,7 @@ SMP=4 VSCHED2_DIR=target/vdso-inputs/vsched2 make build A=apps/coroutine_test
 SMP=4 VSCHED2_DIR=target/vdso-inputs/vsched2 make build A=apps/thread_test
 ```
 
-`make run` 的 T05 要等 O2/O3 的 K/handler/队列接线完成；T06 还要等 C9。C8 已到不代表这些运行验证已执行。
+O3 已提供 handler、请求队列、派发任务和子服务任务接线；T05 需要在解决内核任务 pid=1 的调度前置问题后执行。T06 还要等 C9。C8 已到不代表这些运行验证已执行。
 
 ## O2 实施记录（2026-12-22）
 
@@ -80,13 +80,37 @@ SMP=4 VSCHED2_DIR=target/vdso-inputs/vsched2 make build A=apps/coroutine_test
 SMP=4 VSCHED2_DIR=target/vdso-inputs/vsched2 make build A=apps/thread_test
 ```
 
-四条均完成 B-API 编译。**没有执行 `make run`、T05 或 B-RUN**；当前还没有 handler，C8 的 `trap_entry` 仍要求 K/handler 登记，所以这些编译结果不证明 K 保存/恢复、handler 或 trap 运行正确。
+四条均完成 B-API 编译。**O2 记录时没有执行 `make run`、T05 或 B-RUN**；当时还没有 handler，C8 的 `trap_entry` 仍要求 K/handler 登记，所以这些编译结果不证明 K 保存/恢复、handler 或 trap 运行正确。
+
+## O3 实施记录（2026-12-22）
+
+O3 的 H-01/H-02/S-01～S-04/D-02 已落地；O3 初始版本仍把所有现有请求委派给子服务任务，不保留 `new_handler` 或旧的 `block_on(vsched2_trap_handle)` 路径：
+
+- `modules/trampoline/src/vsched2/handler.rs`：每 CPU 通过现有异步创建入口和 `block_on` 创建 handler，显式设 pid=0、优先级 0、初始关中断，断言初始为 `Coroutine`；Future 包裹同步 C7 入口，Arc 由 per-CPU 静态槽保活，调用 `register_trap_handler` 并检查返回值。
+- `modules/trampoline/src/vsched2/service.rs`：全局请求队列按 `axconfig::SMP × 256` 预分配，编译期核对 RISC-V64 槽大小 328 B；`SpinNoIrq` 只保护短临界区，队列满在写槽前返回，锁释放后才 `wake`。
+- 服务派发任务全局一个，分配一个内核阻塞队列号并等待；每次醒来排空请求队列，释放队列锁后创建子服务任务，不等待子任务运行。
+- 子服务任务按原任务 pid 查目标 `Executor` 后创建并首次发布；`task=None` 的内核外部中断按内核空间（pid=0）处理，该归属已由用户确认。Executor 的 Arc 随子服务 Future 保活到完成发布；创建/发布失败按 panic 处理。
+- `modules/taskctx/src/task.rs` 新增 `TaskInner::update_trap_frame`：只改写任务已保存的 `TrapFrame`，保留 `StackCtx` 和其中 `kstack` 的所有权；子服务任务在 `complete_trap` 前写回，`complete_trap` 返回 false 时记录告警且不重试。
+- 中断源清源在进入 `trap_entry` 前完成：现有定时器路径在 `slow_path_entry` 调用 `raw_trap_entry` 前 `set_oneshot_timer(u64::MAX)` 解除 STIP，服务任务按普通可中断内核任务运行。外部中断的 PLIC ack 仍是平台 TODO，接入时必须沿用“先清源、再进入 trap_entry”的顺序，不能把清源留给服务任务。
+
+静态核对确认：`TrapInfo::handle` 只做栈上 `TrapFrame` 复制、固定槽入队和短锁，不调用 `block_on`、任务创建、分配器或阻塞锁；请求不持有 `TrapInfo` Box；`TrapInfo::dealloc` 仍由 C7/C8 调用一次；旧阻塞处理函数已删除。O2/O3 的 K、handler、派发任务和子服务任务都从 `Coroutine` 开始，没有新增初始 Thread。
+
+验证结果：
+
+```text
+SMP=1 VSCHED2_DIR=target/vdso-inputs/vsched2 make build A=apps/coroutine_test
+SMP=1 VSCHED2_DIR=target/vdso-inputs/vsched2 make build A=apps/thread_test
+SMP=4 VSCHED2_DIR=target/vdso-inputs/vsched2 make build A=apps/coroutine_test
+SMP=4 VSCHED2_DIR=target/vdso-inputs/vsched2 make build A=apps/thread_test
+```
+
+四条均编译通过。`SMP=1 VSCHED2_DIR=target/vdso-inputs/vsched2 make run A=apps/coroutine_test LOG=info` 的试运行到达主核初始化完成后的调度入口，随后在 C8 `switch_vspace()` 断言 `PROCESS_INFO_TABLE[1].vspace` 为空（`left: 1, right: 0`）而中止。该任务来自已有的 `Executor::spawn_raw` 内核主任务（`KERNEL_EXECUTOR_ID=1`），不是 O3 新增的 handler/派发任务；本组没有修改内核任务 pid 的既有约定。**T05/B-RUN 未通过**；需要先处理内核任务 pid=1 与 C8 进程表内核项 pid=0 的不一致，才能继续验证 O2/O3 的真实 trap 路径。
 
 ## OS 与 vsched2 的验证分工
 
 - vsched2 C6/C7/C8 主机测试覆盖 K 登记/私有槽、handler 队列绑定、0/1/-1 消费、`complete_trap`、调度循环/栈交接和 C8 内核冒烟等库内逻辑；它们不创建真实 per-CPU OS K、不执行 OS 的 handler 路径，也不验证 OS 请求队列和任务生命周期。
 - OS B4 必须覆盖这些库测试看不到的部分：每 CPU 实际创建/登记、K 无栈现场与内核任务带栈保存、trap vector 分支、线程/协程返回、请求队列容量、派发任务、目标 vspace 创建、现场写回和完成发布。
-- C8 已提供 K 无栈现场、线程恢复和协程返回的库侧约定；OS 的 B-RUN、C9 的 idle 和 O2/O3 接线仍是运行验收前置。用户来源 trap、最小用户入口由用户另验，不纳入本周 T05。性能测试不并入本组验证。
+- C8 已提供 K 无栈现场、线程恢复和协程返回的库侧约定；O2/O3 接线已完成，B-RUN 运行验收尚未通过；C9 的 idle 仍是 T06 的前置。用户来源 trap、最小用户入口由用户另验，不纳入本周 T05。性能测试不并入本组验证。
 
 ## 不能由本组证明的内容
 
