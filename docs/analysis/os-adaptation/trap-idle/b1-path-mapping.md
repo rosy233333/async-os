@@ -16,7 +16,7 @@ applies_to:
 
 # B1：trap/idle 组的路径映射（O2/O3/O4）
 
-> 范围：A3、A4 对应的 trap/K、handler/服务派发和 idle 路径，即 O2/O3/O4。基线：vsched2 B-API C8 `c3ac7fc`（无 `sched-api-*` tag），async-os O0/O1 已完成并在 C8 上编译；旧 C7 `5cad8c6` 记录只作历史。本文已按 2026-12-22 用户审阅意见收束，并补入 C8-04/09/10 对 K 现场、线程恢复和协程返回的影响（C8 增量已确认）。O2/O3 已实现并完成编译；O3 首轮 `SMP=1` 试运行被内核任务 pid=1 的调度前置问题阻塞，T05/B-RUN 未通过，详见 [B4](b4-validation.md)。C9 的 idle 入口尚未到达；用户来源 trap 的运行验收、A5 用户任务库和 A6 接收队列不在本组。测试映射见 [B4](b4-validation.md)，接口见 [B2](b2-interface-changes.md)，依赖与设计补充项见 [B3](b3-change-inventory.md)。
+> 范围：A3、A4 对应的 trap/K、handler/服务派发和 idle 路径，即 O2/O3/O4。基线：vsched2 B-API C8 `c3ac7fc`（无 `sched-api-*` tag），async-os O0/O1 已完成并在 C8 上编译；旧 C7 `5cad8c6` 记录只作历史。本文已按 2026-12-22 用户审阅意见收束，并补入 C8-04/09/10 对 K 现场、线程恢复和协程返回的影响（C8 增量已确认）。O2/O3 已实现并完成编译，内核任务 pid 已对齐为 0；`SMP=1/4` 的 `coroutine_test` 已通过（`SMP=1` 日志确认定时器 trap 委派），`thread_test` 仍受 C9 idle 阻塞，T05/B-RUN 未整体通过，详见 [B4](b4-validation.md)。C9 的 idle 入口尚未到达；用户来源 trap 的运行验收、A5 用户任务库和 A6 接收队列不在本组。测试映射见 [B4](b4-validation.md)，接口见 [B2](b2-interface-changes.md)，依赖与设计补充项见 [B3](b3-change-inventory.md)。
 
 ## 现状与目标
 
@@ -125,4 +125,4 @@ C7/C8 已把 `SCHEDULER_WAIT_CONTEXT` 槽置空（C8 `src/api.rs` 中相应槽�
 
 ## 评审重点
 
-K 的初始 `Coroutine` 登记已由 C8 解除阻塞；O2/O3 已按 [C0](../../../plans/0001-scheduler-adaptation/trap-idle/c0-slices.md) 实现并完成编译，下一步是处理内核任务 pid=1 的调度前置问题并执行 B-RUN。内联/委派策略已按 12/22 审阅意见决定为当前全部委派，并记录未来 syscall 分类工作；Q-015 的请求槽/写回决定见 B3。验证状态见 [B4](b4-validation.md)。
+K 的初始 `Coroutine` 登记已由 C8 解除阻塞；O2/O3 已按 [C0](../../../plans/0001-scheduler-adaptation/trap-idle/c0-slices.md) 实现并完成编译，内核任务 pid 已对齐为 0，`coroutine_test` 已做单/四核运行验证；剩余 B-RUN 重点是需要 C9 idle 的线程等待场景和多核 trap 证据。内联/委派策略已按 12/22 审阅意见决定为当前全部委派，并记录未来 syscall 分类工作；Q-015 的请求槽/写回决定见 B3。验证状态见 [B4](b4-validation.md)。

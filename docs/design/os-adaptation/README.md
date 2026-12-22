@@ -6,7 +6,7 @@
 >
 > **12/22 C7 B-API 与评审**：合作者 main `5cad8c6` 已实现固定 handler 登记/入口和 `complete_trap`，删除 `new_handler`；`TrapInfo` vtable 从 4 项变为 3 项。B-API 已固定到 C7，O0/O1 在 C7 生成并完成 1/4 核编译（55 导出、8 vtable、45 函数）。C7 尚未打 `sched-api-*` tag，普通 trap 仍等 C8/R-002；A3/A4 已于同日通过组评审，状态为 `decided`，本组 B 文档随后补。
 
-> **12/22 C8 设计增量（已确认）**：B-API 已切到 C8 `c3ac7fc` 并完成 1/4 核编译；初始 `ContextType::Trap` 登记检查解除，普通 trap 门禁解除但仍要求 K/handler 已登记。A2/A3 已补入无栈 K 现场、Thread 恢复和 Coroutine 返回约定，trap/idle B1–B4/C0 同步补入 K-02/T-01；这些 C8 增量已确认。O2/O3 已实现并完成 1/4 核编译；O3 首轮试运行被内核任务 pid=1 的调度前置问题阻塞，B-RUN 未通过，不能据此声明 B-RUN 通过。
+> **12/22 C8 设计增量（已确认）**：B-API 已切到 C8 `c3ac7fc` 并完成 1/4 核编译；初始 `ContextType::Trap` 登记检查解除，普通 trap 门禁解除但仍要求 K/handler 已登记。A2/A3 已补入无栈 K 现场、Thread 恢复和 Coroutine 返回约定，trap/idle B1–B4/C0 同步补入 K-02/T-01；这些 C8 增量已确认。O2/O3 已实现并完成 1/4 核编译，内核任务 pid 已对齐为 0；`SMP=1/4` 的 `coroutine_test` 已通过（`SMP=1` 日志确认定时器 trap 委派），`thread_test` 仍受 C9 idle 阻塞，B-RUN 未整体通过。
 
 ## 索引
 

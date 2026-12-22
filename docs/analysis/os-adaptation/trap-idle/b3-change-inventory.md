@@ -14,7 +14,7 @@ applies_to:
 
 # B3：trap/idle 组的改动清单与依赖（O2/O3/O4）
 
-> 差异编号沿用 [B1](b1-path-mapping.md)，接口见 [B2](b2-interface-changes.md)，验证见 [B4](b4-validation.md)。基线是 C8 `c3ac7fc` 和 OS C8 B-API；旧 C7 `5cad8c6`/`9bf783f` 记录只作历史。O2/O3 已实施并完成编译，O4 尚未开始。O3 的首轮 `SMP=1` 试运行被内核任务 pid=1 与 C8 进程表内核项 pid=0 的不一致阻塞，T05/B-RUN 未通过，详见 [B4](b4-validation.md)。12/22 审阅后，D-01、D-02、D-03、H-01 和 K 初始状态均已决定，B1–B4 已评审；本文件已补入 C8-04/09/10 的设计增量（已确认）。C9 的 idle 入口尚未到达。
+> 差异编号沿用 [B1](b1-path-mapping.md)，接口见 [B2](b2-interface-changes.md)，验证见 [B4](b4-validation.md)。基线是 C8 `c3ac7fc` 和 OS C8 B-API；旧 C7 `5cad8c6`/`9bf783f` 记录只作历史。O2/O3 已实施并完成编译，O4 尚未开始。内核任务 pid 已对齐为 0；`SMP=1/4` 的 `coroutine_test` 已通过（`SMP=1` 日志确认定时器 trap 委派），`thread_test` 仍受 C9 idle 阻塞，T05/B-RUN 未整体通过，详见 [B4](b4-validation.md)。12/22 审阅后，D-01、D-02、D-03、H-01 和 K 初始状态均已决定，B1–B4 已评审；本文件已补入 C8-04/09/10 的设计增量（已确认）。C9 的 idle 入口尚未到达。
 
 ## 12/22 审阅后的决定
 
@@ -108,7 +108,7 @@ C8 + O2/O3 ─────> 普通 trap/K 恢复和 T-01 的运行验证（B-RUN
 - O2 的编译顺序是 K-01 → K-02 → P-01；C8 已解除 K 的初始 `Coroutine` 登记检查；K 的无栈现场保存和内核 trap 的带栈保存必须在 P-01 中分开。
 - O3 的编译顺序是 H-01 → H-02 → S-01 → S-02 → S-03 → S-04；O3 初始全部返回 `1`；请求槽保留 `TrapFrame` 副本并补内部写回接口。T-01 是 O2/O3 共用的保存/返回契约，按 B4 验证。
 - O4 被 C9 完全阻塞；当前 C8 pin 没有 idle 入口，不能生成/编译 O4 所需 API。
-- C8 只解决了上游接口和调度循环；OS 的 K/handler/队列已实现并完成编译，但 T05/B-RUN 未通过（当前受内核任务 pid=1 的调度前置问题阻塞）。O2/O3 的编译和静态核对结果不等于 trap 运行验证。
+- C8 只解决了上游接口和调度循环；OS 的 K/handler/队列已实现并完成编译，内核任务 pid 已对齐为 0；`SMP=1/4 coroutine_test` 已运行通过，`thread_test` 仍受 C9 idle 阻塞，T05/B-RUN 未整体通过。O2/O3 的编译和静态核对结果不等于 trap 运行验证。
 
 ## 可独立编译和验证的边界
 

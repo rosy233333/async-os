@@ -10,7 +10,7 @@ applies_to:
 
 # B2：trap/idle 组的接口变化表（O2/O3/O4）
 
-> 目标接口来源是 vsched2 C8 `c3ac7fc` 的 `src/interface.rs`、生成 API 和 A3/A4；本文件只列 O2/O3/O4 的 OS 适配影响。C7 的 `new_handler` 删除和 `TrapInfo` vtable 4→3 已在 `9bf783f` 完成，不再重复列为本组新增改动。本文已按 2026-12-22 用户审阅意见收束，并补入 C8-04/09/10 的无栈 K 现场、线程恢复和协程返回约束（C8 增量已确认）。O2/O3 已实现并完成编译；O3 首轮 `SMP=1` 试运行被内核任务 pid=1 的调度前置问题阻塞，T05/B-RUN 未通过（见 B4）。C9 的 idle 接口尚未到达；用户来源 trap、A5/A6 不在本组。
+> 目标接口来源是 vsched2 C8 `c3ac7fc` 的 `src/interface.rs`、生成 API 和 A3/A4；本文件只列 O2/O3/O4 的 OS 适配影响。C7 的 `new_handler` 删除和 `TrapInfo` vtable 4→3 已在 `9bf783f` 完成，不再重复列为本组新增改动。本文已按 2026-12-22 用户审阅意见收束，并补入 C8-04/09/10 的无栈 K 现场、线程恢复和协程返回约束（C8 增量已确认）。O2/O3 已实现并完成编译，内核任务 pid 已对齐为 0；`SMP=1/4` 的 `coroutine_test` 已通过，`thread_test` 仍受 C9 idle 阻塞，T05/B-RUN 未整体通过（见 B4）。C9 的 idle 接口尚未到达；用户来源 trap、A5/A6 不在本组。
 
 ## 外部接口（vsched2 → OS）
 

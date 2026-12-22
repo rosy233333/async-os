@@ -31,7 +31,7 @@ applies_to:
 > - 内核任务被 trap 仍使用 `set_stack_ctx` 把原执行栈交给该任务；该路径保留执行栈，不能套用 K 的无栈现场规则。
 > - OS 需要两种内部保存路径：内核任务的带栈保存，以及 K 的无栈完整现场保存。现场写回接口必须对两者都保留原栈所有权。
 
-> **12/22 O3 实施同步**：O3 的 handler、全局请求队列、服务派发任务、一次性子服务任务、非阻塞 `TrapInfo::handle` 和 Q-015 现场写回已实现并通过 1/4 核编译。`task=None` 的内核外部中断按用户确认走内核空间（pid=0）。中断源清源按用户 12/22 指示在进入 `trap_entry` 前完成，不留给服务任务：现有定时器路径已在 `slow_path_entry` 中先 disarm，服务任务按普通可中断内核任务运行；外部中断的 PLIC ack 仍是平台 TODO，接入时必须沿用该顺序。T05/B-RUN 未通过，首轮 `SMP=1` 试运行被既有内核任务 pid=1 的调度问题阻塞，详见 [B4](../../analysis/os-adaptation/trap-idle/b4-validation.md)。
+> **12/22 O3 实施同步**：O3 的 handler、全局请求队列、服务派发任务、一次性子服务任务、非阻塞 `TrapInfo::handle` 和 Q-015 现场写回已实现并通过 1/4 核编译。`task=None` 的内核外部中断按用户确认走内核空间（pid=0）。中断源清源按用户 12/22 指示在进入 `trap_entry` 前完成，不留给服务任务：现有定时器路径已在 `slow_path_entry` 中先 disarm，服务任务按普通可中断内核任务运行；外部中断的 PLIC ack 仍是平台 TODO，接入时必须沿用该顺序。内核任务 pid 已对齐为 0，`SMP=1/4` 的 `coroutine_test` 已通过（`SMP=1` 日志确认定时器 trap 委派），`thread_test` 仍受 C9 idle 阻塞，T05/B-RUN 未整体通过，详见 [B4](../../analysis/os-adaptation/trap-idle/b4-validation.md)。
 
 ## 问题/目标/非目标
 
@@ -368,7 +368,7 @@ Q-012 的背景是：`TrapInfo::handle` 在 handler 内被调用，handler 运�
 | `TrapItem.is_shadow` | 无 | vsched2 内部标记 | handler 判断 K 与普通内核任务 |
 
 ## 未决 Q 与风险
-Q-001/Q-002/Q-007/Q-010/Q-012/Q-015 已关闭。A3 已于 2026-12-22 通过组评审；C8 已到达，O3 已实现并完成编译，以下是实现风险和运行验证边界；B-RUN 尚未完成，首轮试运行被内核任务 pid=1 的调度前置问题阻塞。
+Q-001/Q-002/Q-007/Q-010/Q-012/Q-015 已关闭。A3 已于 2026-12-22 通过组评审；C8 已到达，O3 已实现并完成编译，以下是实现风险和运行验证边界；内核任务 pid 已对齐为 0，B-RUN 已取得 `coroutine_test` 单/四核结果，线程等待场景仍需 C9 idle，尚未整体通过。
 
 | 风险 | 内容 | 影响 |
 |---|---|---|

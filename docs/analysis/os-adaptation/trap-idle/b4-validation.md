@@ -12,7 +12,7 @@ applies_to:
 
 # B4：trap/idle 组的验证映射（O2/O3/O4）
 
-> 验证编号和通过边界沿用 [A7](../../../design/os-adaptation/a7-test-build.md) 和 [A3](../../../design/os-adaptation/a3-trap-k-handler.md)/[A4](../../../design/os-adaptation/a4-idle.md)；本文件把 [B1](b1-path-mapping.md) 的差异编号映射到验证方式，不另定一套验收。本文件已按 2026-12-22 审阅意见评审；C8 B-API 已同步并完成 1/4 核编译，并已补入 C8-04/09/10 的验证项（C8 增量已确认）。**O2/O3 已实现并完成编译，O4 尚未开始**；首轮 B-API 的生成/编译记录在[首轮 B4](../kernel-task/b4-validation.md)。O3 接线已落地，但 `SMP=1` 试运行在进入 C8 调度器时被内核任务 pid=1 的前置问题阻塞，T05/B-RUN 和 C9 的 idle 运行验证仍未执行，不能把下面的未来验证命令记成已通过。
+> 验证编号和通过边界沿用 [A7](../../../design/os-adaptation/a7-test-build.md) 和 [A3](../../../design/os-adaptation/a3-trap-k-handler.md)/[A4](../../../design/os-adaptation/a4-idle.md)；本文件把 [B1](b1-path-mapping.md) 的差异编号映射到验证方式，不另定一套验收。本文件已按 2026-12-22 审阅意见评审；C8 B-API 已同步并完成 1/4 核编译，并已补入 C8-04/09/10 的验证项（C8 增量已确认）。**O2/O3 已实现并完成编译，O4 尚未开始；内核任务 PID 已对齐为 0**；首轮 B-API 的生成/编译记录在[首轮 B4](../kernel-task/b4-validation.md)。`SMP=1/4` 的 `coroutine_test` 已运行通过，`SMP=1` 日志确认定时器 trap 经过 handler/队列/子服务路径；`thread_test` 的 sleep/等待段仍因 C9 idle 缺失无法完成，T05/B-RUN 尚未整体通过。
 
 ## 差异到验证的映射
 
@@ -46,7 +46,7 @@ applies_to:
 | O2 编译 | C8 pin、1/4 核、现有 app；检查 K 创建/登记、无栈/带栈保存分支、trap 入口和 `register_shadow_task` 调用 | 已完成：1/4 核 `coroutine_test`/`thread_test` 编译通过，见下方 O2 记录 |
 | O3 编译 | C8 pin、1/4 核、现有 app；检查 handler/队列/派发/完成调用和 T-01 返回路径；C8 库测试另行报告 | 已完成：1/4 核 `coroutine_test`/`thread_test` 编译通过，见下方 O3 记录 |
 | O4 编译 | 需要 C9 提供 idle API；当前不可编译 | **阻塞** |
-| T05/B-RUN | O2/O3 完成后实际 trap/委派/完成；用户来源 trap 另列 | **阻塞**：O2/O3 已接线；`SMP=1` 试运行在 C8 `switch_vspace(1)` 处 panic，见 O3 记录 |
+| T05/B-RUN | O2/O3 完成后实际 trap/委派/完成；用户来源 trap 另列 | **部分验证**：内核 PID 已对齐；`SMP=1/4` 的 `coroutine_test` 通过，`SMP=1` 日志确认定时器 trap 委派；`thread_test` 仍等 C9 idle，T05 未整体通过 |
 | T06/B-FULL | C9 后的 idle/无任务/clock/K Ready | **不可执行** |
 
 基线命令仍使用固定版本检出，例如：
@@ -58,7 +58,7 @@ SMP=4 VSCHED2_DIR=target/vdso-inputs/vsched2 make build A=apps/coroutine_test
 SMP=4 VSCHED2_DIR=target/vdso-inputs/vsched2 make build A=apps/thread_test
 ```
 
-O3 已提供 handler、请求队列、派发任务和子服务任务接线；T05 需要在解决内核任务 pid=1 的调度前置问题后执行。T06 还要等 C9。C8 已到不代表这些运行验证已执行。
+O3 已提供 handler、请求队列、派发任务和子服务任务接线；内核任务 pid 已对齐为 0，T05 已做部分运行验证（见下一节）。`thread_test` 的 sleep/等待段仍受 C9 idle 阻塞。T06 还要等 C9。C8 已到不代表这些运行验证已全部执行。
 
 ## O2 实施记录（2026-12-22）
 
@@ -104,18 +104,46 @@ SMP=4 VSCHED2_DIR=target/vdso-inputs/vsched2 make build A=apps/coroutine_test
 SMP=4 VSCHED2_DIR=target/vdso-inputs/vsched2 make build A=apps/thread_test
 ```
 
-四条均编译通过。`SMP=1 VSCHED2_DIR=target/vdso-inputs/vsched2 make run A=apps/coroutine_test LOG=info` 的试运行到达主核初始化完成后的调度入口，随后在 C8 `switch_vspace()` 断言 `PROCESS_INFO_TABLE[1].vspace` 为空（`left: 1, right: 0`）而中止。该任务来自已有的 `Executor::spawn_raw` 内核主任务（`KERNEL_EXECUTOR_ID=1`），不是 O3 新增的 handler/派发任务；本组没有修改内核任务 pid 的既有约定。**T05/B-RUN 未通过**；需要先处理内核任务 pid=1 与 C8 进程表内核项 pid=0 的不一致，才能继续验证 O2/O3 的真实 trap 路径。
+四条均编译通过。`SMP=1 VSCHED2_DIR=target/vdso-inputs/vsched2 make run A=apps/coroutine_test LOG=info` 的修复前试运行到达主核初始化完成后的调度入口，随后在 C8 `switch_vspace()` 断言 `PROCESS_INFO_TABLE[1].vspace` 为空（`left: 1, right: 0`）而中止。该任务来自已有的 `Executor::spawn_raw` 内核主任务（`KERNEL_EXECUTOR_ID=1`），不是 O3 新增的 handler/派发任务。后续按用户确认将内核任务 pid 对齐为 0，见下一节；这条失败记录保留为修复前证据。
+
+## 内核 PID 对齐与运行验证记录（2026-12-22）
+
+按用户确认，将 `KERNEL_EXECUTOR_ID` 从 1 改为 0，使内核执行器及其直接创建的内核任务 pid 与 C8 `PROCESS_INFO_TABLE` 的内核项（索引 0）一致。`Executor::spawn_raw`、`Executor::new_ktask_init` 和 `KERNEL_EXECUTOR.new_ktask` 继承该值；用户进程仍由 `process_init` 从 1 开始分配。带目标用户 pid 的子服务任务仍按原任务 pid 运行，O3 的 handler 和派发任务显式写 0 的路径不受影响。该修改与 O3 实现分开提交。
+
+默认日志关闭时，四条编译命令均通过：
+
+```text
+SMP=1 VSCHED2_DIR=target/vdso-inputs/vsched2 make build A=apps/coroutine_test
+SMP=1 VSCHED2_DIR=target/vdso-inputs/vsched2 make build A=apps/thread_test
+SMP=4 VSCHED2_DIR=target/vdso-inputs/vsched2 make build A=apps/coroutine_test
+SMP=4 VSCHED2_DIR=target/vdso-inputs/vsched2 make build A=apps/thread_test
+```
+
+运行结果：
+
+- `SMP=1` 的 `coroutine_test` 以 `LOG=info` 构建并运行到 `test passed!`，随后正常关闭；日志出现两次 `into timer irq handler`/`on_timer_tick`，且没有 panic。结合代码审计，内核外部定时器 trap 经 handler、全局请求队列、派发任务和子服务任务提交业务处理；该次运行未执行用户来源 trap，也没有验证 K 恢复用户现场。
+- `SMP=4` 的 `coroutine_test`（默认日志关闭）运行到 `test passed!` 并以退出码 0 结束。
+- `SMP=1` 的 `thread_test`（`LOG=info`）执行到 `a = 23` 后，在 C8 报 `no runnable kernel work: idle registration is implemented in C9`；`SMP=4` 的同一测例（默认日志）也在该位置未完成，30 秒超时。`thread_test` 的 `sleep`/等待段需要 C9 idle，属于 O4 前置，不能作为 O3 失败。
+- `SMP=4` 的 `coroutine_test` 在 `LOG=info` 下构建失败：`rust-lld` 报 `R_RISCV_JAL out of range`，引用 `trampoline::arch::riscv::fast_path_entry` 和 `slow_path_entry`。默认日志关闭时同一四核构建通过；这是当前 trap vector 跳转范围与日志代码体积的约束，需单独处理。
+
+结论：内核任务 pid=1 的调度阻塞已解除；O3 的定时器 trap 委派路径在单核有实测证据，`coroutine_test` 单核和四核均通过。多核多 handler 并发、用户来源 trap、K 恢复，以及需要 idle 的线程 `sleep` 场景仍未完整验证，T05/B-RUN 尚未整体通过。
+
+已知未处理项：
+
+- `Executor::new_ktask` 会把子服务任务插入目标 Executor 的 `signal_modules`；C8 下子服务任务结束后由调度器释放，不经过 `executor::exit`，该表项目前不会自动清除。长时间 trap 运行会积累；O3 计划未定义这条清理路径。
+- 内核 pid 对齐后，纯内核 app 的 `PID2PC[0]` 仍只在 `load_app` 等进程登记路径插入；若内核任务调用 `current_executor()`，在尚未登记用户进程时可能找不到 pid=0。本次测试路径未调用该函数，后续内核服务/页错误路径使用前需要补齐或改为直接返回 `KERNEL_EXECUTOR`。
+- 外部中断的 PLIC ack 仍是平台 TODO；当前只有定时器路径在 `slow_path_entry` 的 `set_oneshot_timer(u64::MAX)` 中完成入口前清源，外部中断接入时必须遵守同一顺序。
 
 ## OS 与 vsched2 的验证分工
 
 - vsched2 C6/C7/C8 主机测试覆盖 K 登记/私有槽、handler 队列绑定、0/1/-1 消费、`complete_trap`、调度循环/栈交接和 C8 内核冒烟等库内逻辑；它们不创建真实 per-CPU OS K、不执行 OS 的 handler 路径，也不验证 OS 请求队列和任务生命周期。
 - OS B4 必须覆盖这些库测试看不到的部分：每 CPU 实际创建/登记、K 无栈现场与内核任务带栈保存、trap vector 分支、线程/协程返回、请求队列容量、派发任务、目标 vspace 创建、现场写回和完成发布。
-- C8 已提供 K 无栈现场、线程恢复和协程返回的库侧约定；O2/O3 接线已完成，B-RUN 运行验收尚未通过；C9 的 idle 仍是 T06 的前置。用户来源 trap、最小用户入口由用户另验，不纳入本周 T05。性能测试不并入本组验证。
+- C8 已提供 K 无栈现场、线程恢复和协程返回的库侧约定；O2/O3 接线已完成，B-RUN 已取得 `coroutine_test` 单/四核的部分通过结果；线程等待和 C9 的 idle 仍未完成。用户来源 trap、最小用户入口由用户另验，不纳入本周 T05。性能测试不并入本组验证。
 
 ## 不能由本组证明的内容
 
-- 普通 trap/K 的真实保存/恢复、K 无栈现场与内核任务带栈保存的分离；本组编译通过不能代替 OS B-RUN。
-- handler 在真实中断下不阻塞、请求队列在多核并发下不丢唤醒；必须等 O2/O3/B-RUN。
+- 用户来源 trap/K 的真实保存/恢复、K 无栈现场与内核任务带栈保存的分离；本组编译通过和单核 timer 运行不能代替用户来源 trap 验证。
+- 请求队列和多 handler 的多核并发、全局阻塞队列压力场景尚未补测；单核 timer 委派已通过，但不能替代多核验证。
 - idle 的主/次核登记、WFI 唤醒、每核 timer 和 K 优先；必须等 C9/T06。
 - 用户来源 trap、目标用户任务库、跨进程接收和完整用户调度器；分别为 A5/A6/O5/O6。
-- 现场写回 Q-015 的决定只保留副本并补内部写回接口，实际写回正确性仍需代码审查和 B-RUN 中带返回值的 trap 最终确认；没有真实 trap 前不把设计路径记作运行结果。
+- 现场写回 Q-015 的决定只保留副本并补内部写回接口；当前真实运行只覆盖内核来源 timer trap（通常没有用户现场写回目标），带返回值的用户 trap 写回仍需后续运行确认。
