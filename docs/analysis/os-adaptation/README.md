@@ -6,9 +6,9 @@
 
 > **阶段 B 进展（2026-12-21）**：内核任务组（O0/O1）的 B1–B4 已产出并评审通过（`reviewed`），基线为 async-os 代码 `c8653c3`、vsched2 `4f71a0d6`、模板 `dca791d9`。O0/O1 已按 C0 实施，生成/符号/helper/VVAR 核对和 1/4 核 B-API 编译通过；运行部分等 C8，记录见 [B4](kernel-task/b4-validation.md)。三篇旧分析仍只作初步材料，不替代 B1–B4；A1/A2/A7 已按组转为 `decided`。
 >
-> **12/22 C8 B-API 与组评审**：B-API 已由 C7 切换到 C8 `c3ac7fc`，O0/O1 在 C8 上完成 1/4 核重生成/编译，记录见 [B4](kernel-task/b4-validation.md)；K 的初始 `Coroutine` 登记检查已解除。A3/A4 已通过组评审并转 `decided`。内核任务组的 B1–B4 仍是 C6/C7 历史基线材料；trap/idle 组的 B 文档已评审但内容仍按 C7，C8 设计更新待完成。
+> **12/22 C8 B-API 与组评审**：B-API 已由 C7 切换到 C8 `c3ac7fc`，O0/O1 在 C8 上完成 1/4 核重生成/编译，记录见 [B4](kernel-task/b4-validation.md)；K 的初始 `Coroutine` 登记检查已解除。A3/A4 已通过组评审并转 `decided`。内核任务组的 B1–B4 仍是 C6/C7 历史基线材料；trap/idle 组的 B 文档已评审，并已补入 C8-04/09/10 的设计增量（**待用户确认**）。
 >
-> **12/22 trap/idle 组 B 评审**：O2/O3/O4 的 [B1](trap-idle/b1-path-mapping.md)/[B2](trap-idle/b2-interface-changes.md)/[B3](trap-idle/b3-change-inventory.md)/[B4](trap-idle/b4-validation.md) 已按用户审阅意见收束并转为 `reviewed`，尚未改代码。D-01、D-02（Q-015）、D-03、H-01 和 K 初始状态均已决定；请求槽保留 `TrapFrame` 副本并补内部写回接口。C8 B-API 已同步并完成 1/4 核编译，K 的初始 `Coroutine` 登记检查已解除；但 C8-04/09/10 对线程栈、K 保存/恢复和 Coroutine 交还栈的影响尚未写入 A2/A3/B/C，进入 O2/O3 前需要更新。C9 未到达，O4 不能开始。
+> **12/22 trap/idle 组 B 评审**：O2/O3/O4 的 [B1](trap-idle/b1-path-mapping.md)/[B2](trap-idle/b2-interface-changes.md)/[B3](trap-idle/b3-change-inventory.md)/[B4](trap-idle/b4-validation.md) 已按用户审阅意见收束并转为 `reviewed`，尚未改代码。D-01、D-02（Q-015）、D-03、H-01 和 K 初始状态均已决定；请求槽保留 `TrapFrame` 副本并补内部写回接口。C8 B-API 已同步并完成 1/4 核编译，K 的初始 `Coroutine` 登记检查已解除；C8-04/09/10 对无栈 K 现场、线程栈和 Coroutine 返回的影响已补入 A2/A3/B/C（**待用户确认**），确认后进入 O2/O3。C9 未到达，O4 不能开始。
 >
 > **目录**：B 文档按实施组放在 `kernel-task/` 与 `trap-idle/` 子目录；C0 分别在 [kernel-task/c0-slices.md](../../plans/0001-scheduler-adaptation/kernel-task/c0-slices.md) 和 [trap-idle/c0-slices.md](../../plans/0001-scheduler-adaptation/trap-idle/c0-slices.md)。
 

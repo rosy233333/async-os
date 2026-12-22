@@ -6,6 +6,8 @@
 >
 > **12/22 C7 B-API 与评审**：合作者 main `5cad8c6` 已实现固定 handler 登记/入口和 `complete_trap`，删除 `new_handler`；`TrapInfo` vtable 从 4 项变为 3 项。B-API 已固定到 C7，O0/O1 在 C7 生成并完成 1/4 核编译（55 导出、8 vtable、45 函数）。C7 尚未打 `sched-api-*` tag，普通 trap 仍等 C8/R-002；A3/A4 已于同日通过组评审，状态为 `decided`，本组 B 文档随后补。
 
+> **12/22 C8 设计增量（待审）**：B-API 已切到 C8 `c3ac7fc` 并完成 1/4 核编译；初始 `ContextType::Trap` 登记检查解除，普通 trap 门禁解除但仍要求 K/handler 已登记。A2/A3 已补入无栈 K 现场、Thread 恢复和 Coroutine 返回约定，trap/idle B1–B4/C0 同步补入 K-02/T-01；这些 C8 增量尚待用户确认。C8 运行和 O2/O3 尚未实现，不能据此声明 B-RUN 通过。
+
 ## 索引
 
 | 文档 | 回答什么 | 状态 | 依赖 | 相关计划步骤 |
@@ -24,7 +26,7 @@
 1. 先读 [计划的前置假设与同步基线](../../plans/0001-scheduler-adaptation/README.md#前置假设与同步基线)，确认引用的 vsched2 commit 和接口版本。
 2. **修改 Task/Context/栈、handler、K、idle、用户任务库之前，先读 [coroutine-model.md](coroutine-model.md)。** 本项目的协程与一般协程不同，按一般协程假设会写错栈所有权和上下文转换。
 3. A1/A2 是其余设计的前置：A3/A4 依赖 Task 语义，A5/A6 依赖两套 vtable 与用户入口。
-4. A1/A2/A7 已于 2026-12-21 通过评审并标为 `decided`；A3/A4 已于 2026-12-22 通过组评审并标为 `decided`。Q-001/Q-002/Q-004/Q-006/Q-008/Q-010/Q-011/Q-012 已关闭；运行仍等 C8/B-RUN。
+4. A1/A2/A7 已于 2026-12-21 通过评审并标为 `decided`；A3/A4 已于 2026-12-22 通过组评审并标为 `decided`。Q-001/Q-002/Q-004/Q-006/Q-008/Q-010/Q-011/Q-012 已关闭；C8 已到达，运行仍等 OS B-RUN。
 5. 每篇的“接口影响”只写 OS 侧旧→新→理由；完整差异表在阶段 B 汇总。
 
 ## 状态规则
