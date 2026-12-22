@@ -900,6 +900,32 @@ impl TaskInner {
         });
     }
 
+    /// 就地写回已保存的 trap 现场，保留 `StackCtx` 和其中的内核栈所有权（Q-015）。
+    ///
+    /// 只替换保存现场的内容，不取走当前栈、不改变 `context_type`；K 的无栈现场
+    /// 和内核任务的带栈现场都适用。调用方须保证目标任务在完成发布前仍然有效。
+    pub fn update_trap_frame(&self, trap_frame: &TrapFrame) {
+        let stack_ctx = unsafe { &mut *self.stack_ctx.get() };
+        let Some(ctx) = stack_ctx.as_mut() else {
+            panic!("{} has no saved trap context", self.id_name());
+        };
+        assert_eq!(
+            ctx.ctx_type,
+            CtxType::Interrupt,
+            "{} does not hold a trap context",
+            self.id_name()
+        );
+        assert!(
+            !ctx.trap_frame.is_null(),
+            "{} has a null saved trap frame",
+            self.id_name()
+        );
+        // 只改写现场内容，kstack 及其所有权保持不变。
+        unsafe {
+            *(ctx.trap_frame as *mut TrapFrame) = *trap_frame;
+        }
+    }
+
     pub fn get_stack_ctx(&self) -> Option<StackCtx> {
         // log::warn!(
         //     "call get_stack_ctx() for task {:#x}",

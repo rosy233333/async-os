@@ -18,6 +18,8 @@ use taskctx::{TaskStack, TaskState, TrapFrame};
 use vdso::VVAR;
 
 // mod stack;
+mod handler;
+mod service;
 mod shadow;
 pub mod task;
 
@@ -377,14 +379,17 @@ impl libvsched2::TrapInfo for TrapInfo {
 
     #[doc = r" 处理trap。参数为被trap的任务。"]
     #[doc = r" 当被trap的任务与trap处理无关时（例如外部中断），参数为None。"]
-    fn handle(&self, task: Option<*const ()>, _is_shadow: bool) -> isize {
-        // A3/Q-012 的请求队列与派发任务、C7 handler 注册尚未接入；本 B-API
-        // 切换只移除 new_handler。普通 trap 入口仍被 C8 门禁拒绝；这里保留
-        // 原有处理调用完成接口编译，不能当作委派已实现的证据。
+    fn handle(&self, task: Option<*const ()>, is_shadow: bool) -> isize {
+        // A3/Q-012：O3 初始版本全部委派；这里只复制请求入队并唤醒派发任务，
+        // 不阻塞 handler，也不创建任务。处理结果由子服务任务发布。
         log::debug!("Calling TrapInfo::handle.");
-        block_on(vsched2_trap_handle(&self.0, task));
-        log::debug!("Returned from TrapInfo::handle.");
-        0
+        let result = if service::delegate(self.0, task, is_shadow) {
+            1
+        } else {
+            -1
+        };
+        log::debug!("Returned from TrapInfo::handle: {result}.");
+        result
     }
 
     #[doc = r" 释放trap信息。"]
@@ -409,126 +414,6 @@ impl libvsched2::Irq for IrqImpl {
 
     fn restore(state: usize) {
         IrqSave::release(state);
-    }
-}
-
-// TODO: 目前只支持内核trap_frame，还不支持用户trap_frame。
-async fn vsched2_trap_handle(tf: &TrapFrame, task: Option<*const ()>) {
-    #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
-    {
-        use riscv::register::scause::{Exception, Trap};
-        use syscall::trap::{handle_page_fault, MappingFlags};
-
-        axhal::arch::disable_irqs();
-        info!("into vsched2 trap handle");
-        let trap = tf.get_scause_type();
-        let stval = tf.stval;
-        match trap {
-            Trap::Interrupt(_interrupt) => {
-                info!("into interrupt handle");
-                crate::handle_user_irq(tf.get_scause_code()).await;
-            }
-            Trap::Exception(Exception::UserEnvCall) => {
-                info!("into syscall handle");
-                // axhal::arch::enable_irqs();
-                // tf.sepc += 4;
-                let task = unsafe { &*(task.unwrap() as *const Task) };
-                if libvsched2::Task::is_kernel(task) {
-                    panic!(
-                        "Unhandled trap {:?} @ {:#x}:\n{:#x?}",
-                        tf.get_scause_type(),
-                        tf.sepc,
-                        tf
-                    );
-                } else {
-                    let task_tf = task.0.utrap_frame().unwrap();
-                    task_tf.sepc += 4;
-                    // 简单的方式是根据参数的值进行不同的处理，根据参数进行不同的处理
-                    let result = syscall::trap::handle_syscall(
-                        tf.regs.a7,
-                        [
-                            tf.regs.a0, tf.regs.a1, tf.regs.a2, tf.regs.a3, tf.regs.a4, tf.regs.a5,
-                        ],
-                    )
-                    .await;
-                    // 判断任务是否退出
-                    // if curr.is_exited() {
-                    // // 任务结束，需要切换至其他任务，关中断
-                    //      axhal::arch::disable_irqs();
-                    //      return curr.get_exit_code() as isize;
-                    // }
-                    if -result == syscall::SyscallError::ERESTART as isize {
-                        // Restart the syscall
-                        task_tf.rewind_pc();
-                    } else {
-                        task_tf.regs.a0 = result as usize;
-                    }
-                    // axhal::arch::disable_irqs();
-                }
-            }
-            Trap::Exception(Exception::InstructionPageFault) => {
-                // warn!("tf {:#X?}", tf);
-                info!("into InstructionPageFault handle");
-                let task = unsafe { &*(task.unwrap() as *const Task) };
-                if libvsched2::Task::is_kernel(task) {
-                    panic!(
-                        "Unhandled trap {:?} @ {:#x}:\n{:#x?}",
-                        tf.get_scause_type(),
-                        tf.sepc,
-                        tf
-                    );
-                } else {
-                    handle_page_fault(stval.into(), MappingFlags::USER | MappingFlags::EXECUTE)
-                        .await;
-                }
-            }
-
-            Trap::Exception(Exception::LoadPageFault) => {
-                // warn!("tf {:#X?}", tf);
-                info!("into LoadPageFault handle");
-                let task = unsafe { &*(task.unwrap() as *const Task) };
-                if libvsched2::Task::is_kernel(task) {
-                    panic!(
-                        "Unhandled trap {:?} @ {:#x}:\n{:#x?}",
-                        tf.get_scause_type(),
-                        tf.sepc,
-                        tf
-                    );
-                } else {
-                    handle_page_fault(stval.into(), MappingFlags::USER | MappingFlags::READ).await;
-                }
-            }
-
-            Trap::Exception(Exception::StorePageFault) => {
-                // warn!("tf {:#X?}", tf);
-                info!("into StorePageFault handle");
-                let task = unsafe { &*(task.unwrap() as *const Task) };
-                if libvsched2::Task::is_kernel(task) {
-                    panic!(
-                        "Unhandled trap {:?} @ {:#x}:\n{:#x?}",
-                        tf.get_scause_type(),
-                        tf.sepc,
-                        tf
-                    );
-                } else {
-                    handle_page_fault(stval.into(), MappingFlags::USER | MappingFlags::WRITE).await;
-                }
-            }
-
-            _ => {
-                panic!(
-                    "Unhandled trap {:?} @ {:#x}:\n{:#x?}",
-                    tf.get_scause_type(),
-                    tf.sepc,
-                    tf
-                );
-            }
-        }
-        // TODO: 在被中断的是用户进程时，处理信号。
-        // info!("before signal handle");
-        // syscall::trap::handle_signals().await;
-
-        axhal::arch::disable_irqs();
     }
 }
 
@@ -700,6 +585,8 @@ pub(crate) fn init_vsched2() {
         Arc::into_raw(init_task) as _,
     );
     shadow::init_current_cpu();
+    handler::init_current_cpu();
+    service::init_primary();
 }
 
 #[cfg(feature = "smp")]
@@ -711,4 +598,5 @@ pub(crate) fn init_vsched2_secondary() {
         Arc::into_raw(init_task) as _,
     );
     shadow::init_current_cpu();
+    handler::init_current_cpu();
 }
