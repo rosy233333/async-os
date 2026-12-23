@@ -8,6 +8,8 @@
 |---|---|---|---|---|---|---|---|---|
 | Q-014 | P1 | 日志何时初始化、如何保证回调在当前映射有效？ | 接口/映射 | 内核启动、用户入口 | 内核路径已核对：`axlog::init()` 先于 runtime，`executor::init` → `vdso::init` → `init_vdso_vtable` 自动初始化；仅主核执行，回调位于内核映射。用户映射回调留给 A5，不能复制内核 callback | 用户侧 A5、A7 映射测试 | [A1](design/os-adaptation/a1-vdso-abi.md#模板配套与待决项) | leaning |
 | Q-003 | P1 | 用户进程首次进入用户态时，用户 vtable 和第一个用户任务由谁准备？ | 设计 | 用户调度器/初始化 | 倾向内核只负责映射 vDSO/VVAR 和进入用户运行时入口；用户运行时读取 `AT_SYSINFO_EHDR` 后自初始化。A5 决定 bootstrap 细节 | A5/O5 | [A1](design/os-adaptation/a1-vdso-abi.md)、A5 | open |
+| Q-016 | P1 | 目标进程销毁时，在途 trap 子服务如何通过 `executor::exit` 完成注销与退出？ | 接口/生命周期 | trap 子服务收尾、进程销毁 | 子服务持有目标 `Executor` Arc，但 `executor::exit` 仍按 `current_task` 的 pid 查 `PID2PC`，并要求 `signal_modules` 中有本任务项；leader 先删除 `PID2PC` 或清空 `signal_modules` 时收尾会失败。候选方向：向退出路径传入 `Executor` Arc、延迟清理 `PID2PC`/登记，或引入独立服务生命周期；不能只在服务内重试 | A8-O1b-2、用户来源 trap | [A8](design/os-adaptation/a8-sched-api-integration.md#约束与风险) | open |
+| Q-017 | P1 | 纯内核任务是否统一 `signal_modules` 登记？内核任务是否进入 `TID2TASK`？ | 设计/生命周期 | 内核任务构造、handler/派发/idle、`executor::exit` | 现状：handler/派发用 `KERNEL_EXECUTOR.new_ktask` 会登记 `signal_modules`；main、`aos_api::spawn` 用 `executor::spawn` 不登记；`TID2TASK` 两者都不登记。倾向：内核任务永不进入 `TID2TASK`；纯内核任务统一不登记 `signal_modules`，并为“先登记/准备再发布”的 handler/idle 增加未发布纯内核构造路径；进程内 trap 服务在 A5/O5 前保留 `signal_modules` 兼容。不能直接把 handler 换成 `executor::spawn`，也不能把服务换成 `spawn` | O4 idle、A5/O5、A8 | [A8](design/os-adaptation/a8-sched-api-integration.md#纯内核任务登记现状) | leaning |
 | Q-009 | P2 | `apps/vdso_scheduler_ktest` 和 `testcases/.../vdso_scheduler_*` 旧二进制保留还是删除？ | 测试 | 测例/构建 | 倾向删除旧二进制，按 A7 新建源码测例；保留前先确认没有历史用途 | A7/O7 | A7 | open |
 
 ## Closed

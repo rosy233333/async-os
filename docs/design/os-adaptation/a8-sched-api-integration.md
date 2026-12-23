@@ -40,7 +40,7 @@ applies_to:
 |---|---|---|
 | 所属执行器/地址空间 | 固定 pid 0、内核地址空间 | 本 `Executor` 的 pid 和 `memory_set` 地址空间 |
 | 进程登记 | 不登记 `signal_modules`/`TID2TASK` | 登记 `SignalModule`；不加入 `Executor.tasks`/`TID2TASK` |
-| 发布 | 创建后立即 `push_task_into_current` | 不自动发布；调用方负责首次 `push_task`/`push_task_into_process` |
+| 发布 | 创建后立即 `push_task_into_current` | 不自动发布；调用方负责首次 `push_task`/`register_trap_handler` 等登记或发布 |
 | 典型用途 | 纯内核任务：内核 main、内核服务的后台工作等 | 需要目标用户地址空间的进程内内核任务，如 O3 trap 子服务、遗留 async syscall handler；也用于 handler/派发这种必须先登记再发布的内核任务 |
 | 退出接口 | Future 返回或调度器 `exit_current`；**不能**调用 `executor::exit`（没有 `signal_modules`） | 需要清理进程内登记时调用 `executor::exit`；它最终由 `exit_current` 完成调度器退出 |
 
@@ -48,11 +48,27 @@ applies_to:
 
 O3 子服务必须使用目标 `Executor::new_ktask`，不能改用 `executor::spawn`：它要处理目标进程的系统调用/缺页等按目标 vspace 解释的 trap。`executor::exit` 对它是正常收尾；用户在 K 中保存的现场由 `complete_trap` 恢复。
 
+## 纯内核任务登记现状
+
+2026-12-23 检索当前创建路径，纯内核任务（pid=0、内核地址空间）确实存在登记差异：
+
+| 创建路径 | 实例 | `signal_modules` | `TID2TASK` |
+|---|---|---|---|
+| `executor::spawn`/`spawn_raw` | runtime 内核 main、`aos_api::spawn` | 否 | 否 |
+| `KERNEL_EXECUTOR.new_ktask` | 每 CPU handler、全局 trap 派发任务 | 是 | 否 |
+| `new_ktask_init` | 每 CPU K、启动期 boot 任务 | 否 | 否 |
+| 目标 `Executor::new_ktask` | O3 trap 子服务、遗留 async syscall handler | 是 | 否 |
+| 用户任务 `new_user`/clone | 用户进程/线程 | 是 | 是 |
+
+**没有内核任务进入 `TID2TASK`**；只有用户任务创建/克隆路径登记它。因此当前准确地说，是**纯内核任务在 `signal_modules` 上有登记和不登记两类**，不是两者都登记。
+
+倾向见 [Q-017](../../questions.md)：handler/派发之所以登记 `signal_modules`，是因为 `new_ktask` 同时承担了“未发布构造”的职责，并不是它们需要接收用户信号。纯内核任务应统一为不登记；handler/派发/idle 需要先登记或准备再运行，应通过一个不自动发布的纯内核构造路径创建。不能直接换成 `executor::spawn`，因为 handler 会在 `register_trap_handler` 之前被调度，idle 也需要先登记再进入空闲路径。进程内 trap 服务在 A5/O5 前仍保留 `signal_modules` 兼容，不能把服务换成 `spawn`（会丢失目标 vspace），也不能现在删除其登记（系统调用信号查表和 `executor::exit` 会失败）。K/boot 的构造依赖启动期约束，保持 `new_ktask_init` 特例。
+
 ## 约束与风险
 
 1. **策略与原语分离**：`executor::exit` 负责进程/线程记录清理；最终的“任务退出”交给调度器 `exit_current`。普通任务不得由 OS 直接写状态/action（A2 I-05）。
 2. **构造器与退出接口配套**：纯内核 `spawn` 任务只通过 Future 返回/调度器退出；否则 `executor::exit` 会因缺少 `signal_modules` 项 panic。进程内 `new_ktask` 任务有登记，应在退出时走 `executor::exit`（或显式清理）。
-3. **目标进程并发销毁**：子服务持有目标 `Executor` Arc，但 `executor::exit` 仍经 `current_executor()` 从 `PID2PC` 查找，且要求 `signal_modules` 仍有本任务项。若原进程先被 leader 退出并从 `PID2PC` 删除、清空 `signal_modules`，在途子服务的收尾会失败。需后续决定用 Arc 直传、延迟进程移除或其它生命周期方案；用户来源 trap 不在本轮验收，但设计不能忽略。
+3. **目标进程并发销毁**：子服务持有目标 `Executor` Arc，但 `executor::exit` 仍经 `current_executor()` 从 `PID2PC` 查找，且要求 `signal_modules` 仍有本任务项。若原进程先被 leader 退出并从 `PID2PC` 删除、清空 `signal_modules`，在途子服务的收尾会失败。需后续决定用 Arc 直传、延迟进程移除或其它生命周期方案；见 [Q-016](../../questions.md)。用户来源 trap 不在本轮验收，但设计不能忽略。
 4. **两种退出形式**：Thread 通过非返回的调度器 `exit` 包装退出；Coroutine 通过 `Exit` action/Future 结束退出。OS 不能在所有上下文里都改成同一种形式，也不能在错误上下文里等待退出 Future。
 5. **用户 `exit` 系统调用**：在 O3 委托模型中，它运行在子服务任务内；普通 trap 处理结束后服务退出是正确行为，但 `exit` 系统调用应同时结束原用户任务。这需要 A5/O5 的目标任务身份/系统调用执行域设计，不能靠改 `executor::exit` 的最后一步解决。
 
@@ -66,7 +82,7 @@ O3 子服务必须使用目标 `Executor::new_ktask`，不能改用 `executor::s
 ## 未决问题
 
 - 目标进程被销毁时，在途子服务如何可靠地找到原 `Executor` 并清理登记？当前持有 Arc 但 `executor::exit` 仍走 `PID2PC`；本文把它列为后续生命周期工作。
-- `new_ktask` 为 handler、派发任务等长期任务也登记 `signal_modules`；这些任务不调用 `executor::exit`，登记会保留到进程销毁。是否只给需要进程信号的任务登记，仍需在 B 阶段决定。
+- `new_ktask` 为 handler、派发任务等长期任务也登记 `signal_modules`；这些任务不调用 `executor::exit`，登记会保留到进程销毁。纯内核任务登记是否统一见 [Q-017](../../questions.md)。
 - 用户来源 trap 的 `exit` 系统调用如何把退出意图交给 K 中的用户任务，以及是否由用户调度器处理；需要 A5/O5。
 
 ## 相关但独立
