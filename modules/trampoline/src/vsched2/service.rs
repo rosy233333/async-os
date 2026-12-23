@@ -177,7 +177,11 @@ async fn spawn_service(request: DelegatedTrap) {
     let future = Box::pin(async move {
         let _keepalive = keepalive;
         run_request(request).await;
-        0
+        // 子服务任务处理完本条请求后退出；原任务已由 complete_trap/现场写回
+        // 发布，由调度器恢复。这里同时清理 new_ktask 登记在目标 Executor 中的
+        // signal_modules 项，退出动作本身交给调度器 API。
+        executor::exit(0).await;
+        unreachable!("trap service task exit returned")
     });
 
     let task = executor

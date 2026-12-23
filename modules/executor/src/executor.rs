@@ -981,6 +981,12 @@ impl Executor {
 }
 
 impl Executor {
+    /// 创建一个属于本 Executor 进程的内核任务，但不自动发布。
+    ///
+    /// 任务继承本 Executor 的 pid 和地址空间，并登记到其 `signal_modules`；
+    /// 调用方负责首次 `push_task`/`push_task_into_process`。需要处理目标进程的
+    /// trap 或用户内存时使用本构造函数；纯内核任务使用 [`crate::spawn`]。
+    /// 这种任务可以用 [`crate::exit`] 清理进程内登记后退出。
     pub async fn new_ktask(
         &self,
         name: String,

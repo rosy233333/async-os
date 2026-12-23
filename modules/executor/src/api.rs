@@ -63,6 +63,11 @@ pub async fn current_executor() -> Arc<Executor> {
 /// Spawns a new task with the given parameters.
 ///
 /// Returns the task reference.
+///
+/// 这是纯内核任务：固定 pid 0、内核地址空间，且不登记 `signal_modules`/`TID2TASK`。
+/// 任务结束时由 Future 返回或调度器 `exit_current` 完成，不能调用 [`exit`]；
+/// 需要运行在目标用户进程地址空间、并登记进程内信息的任务使用
+/// [`Executor::new_ktask`]。
 pub fn spawn_raw<F, T>(f: F, name: String) -> TaskRef
 where
     F: FnOnce() -> T,
@@ -94,6 +99,11 @@ where
 // 这个核此时才回到调度函数，就会产生页错误
 // 1. 把删除的操作放到 wait_pid 那里进行，同样会导致这个问题，因为没有保证在这个核上运行的任务已经回到了调度函数
 // 2. 在这里更换页表，并且关闭中断，若产生中断，则下一次恢复执行时，会继续使用原来的页表
+/// 结束当前与 Executor 进程关联的任务：先清理进程/线程记录，再通过调度器退出。
+///
+/// 当前任务必须在该 Executor 的 `signal_modules` 中有登记，因此适用于用户线程和
+/// [`Executor::new_ktask`] 创建的任务；[`spawn`]/[`spawn_raw`] 的纯内核任务没有
+/// 该登记，不能调用本函数。最终的状态迁移由调度器完成，OS 不再直接写 `Exited`。
 pub async fn exit(exit_code: isize) {
     let curr = current_task();
     let curr_id = curr.id().as_u64();
@@ -209,7 +219,9 @@ pub async fn exit(exit_code: isize) {
             .remove(&curr_id);
     }
     curr.set_exit_code(exit_code);
-    curr.set_state(TaskState::Exited);
+    // 清理完成后由调度器完成状态迁移与退出发布；OS 不直接写 Exited。
+    exit_current().await;
+    unreachable!("scheduler exit returned");
 }
 
 /// Spawns a new task with the default parameters.
