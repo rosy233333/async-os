@@ -70,7 +70,7 @@ applies_to:
 | `modules/trampoline/src/init_api.rs:6-19` | 主核 `executor::init` → `init_vsched2`；次核 `executor::init_secondary` → `init_vsched2_secondary` |
 | `modules/taskctx/src/task.rs:112-158` | `TaskInner` 没有“内核线程入口”或“K 槽位”构造；`new`/`new_user` 都围绕 Future |
 | `modules/taskctx/src/arch/riscv/mod.rs:101-114` | 只有 `init_user_context`；没有内核线程初始上下文 |
-| `modules/executor/src/executor.rs:983-1033` | `new_ktask`/`new_ktask_init` 接收 Future；普通函数入口可用 `async move` 包装后传入，不需要新增线程构造器 |
+| `modules/executor/src/api.rs`、`modules/executor/src/executor.rs` | 纯内核任务用 `new_kernel_task`/`new_kernel_task_init` 构造；进程内任务用 `Executor::new_ktask`；普通函数入口可用 `async move` 包装后传入，不需要新增线程构造器 |
 | `modules/executor/src/executor.rs:40` | `PID2PC: BTreeMap<pid, Arc<Executor>>`，可用于按 pid 找目标 vspace |
 
 C6 及之前的 `trap_handler(scheduler)` 仍接收 `Scheduler` 指针；C7 `5cad8c6` 已改为 `trap_handler(_reserved)`，按 handler 任务身份查找注册 CPU 的队列，`register_trap_handler` 不再依赖 `Scheduler`（`TrapWaitQueue` 已移出 `Scheduler`，Q-071/Q-073）。

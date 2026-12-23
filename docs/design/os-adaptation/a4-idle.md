@@ -152,7 +152,7 @@ loop {
 ### 主核初始化
 
 1. `[OS]` `executor::init`（`vdso::init`、vtable）→ `[OS]` `init_vsched2` → `[调度器]` `kernel_init_main`；
-2. `[OS]` 读取实际 `cpu_id = axhal::cpu::this_cpu_id()`（**不能假定主核为 0**），用现有协程创建函数传入 `async move { idle_entry() }`；不要求独立内核栈；
+2. `[OS]` 读取实际 `cpu_id = axhal::cpu::this_cpu_id()`（**不能假定主核为 0**），用不自动发布的纯内核构造入口 `executor::new_kernel_task` 传入 `async move { idle_entry() }`；不要求独立内核栈，且不登记 `signal_modules`；
 3. `[OS]` 设置 pid=0、优先级 `LOWEST_PRIORITY`、IRQ state 为开中断；不新增 `Idle` 种类；
 4. `[OS]` `register_idle_task(cpu_id, idle)`；失败则 panic；
 5. `[OS]` 创建/登记 handler、K（A3）后，再开中断。
@@ -191,11 +191,11 @@ loop {
 | 项 | 旧 | 新 | 理由 |
 |---|---|---|---|
 | `SCHEDULER_WAIT_CONTEXT` | vsched2 初始化时用 `new_handler` 创建；OS 不管理 | 删除；OS 创建 per-CPU idle | 等待上下文会覆盖 init 栈/上下文；idle 用协程上下文和栈所有权规则 |
-| idle 创建 | 无 | OS 用现有协程创建函数包装 `async move { idle_entry() }`；不要求独立内核栈 | async-os 初始 `Coroutine`；同步入口则为 `Thread`；栈所有权随 trap 转移 |
+| idle 创建 | 无 | OS 用 `executor::new_kernel_task` 包装 `async move { idle_entry() }`；不要求独立内核栈 | async-os 初始 `Coroutine`；不登记 `signal_modules`/`TID2TASK`；栈所有权随 trap 转移 |
 | idle 登记 | 无 | `register_idle_task(cpu_id, task) -> bool` | 调度器保存 per-CPU 指针；只在内核设置 |
 | idle 入口 | 无 | `api::idle_entry() -> !`（`pub extern "C"`，内含 `wfi` 循环；Q-074） | 入口逻辑属于调度模块；OS 不重复实现 |
 | `Task` 种类 | 无 `Idle` | 不新增 `Idle` 变体；idle 是逻辑角色，由 `register_idle_task` 的 per-CPU 登记表达；`is_kernel=true`、pid=0、priority 最低 | 与 K 一样不依赖代码种类 |
-| 任务构造 | 只有协程构造 | 不新增线程构造器；普通函数入口包进 `async` 后交给现有协程创建函数 | async-os 本地特例；idle/handler 都适用 |
+| 任务构造 | 只有协程构造 | 不新增线程构造器；普通函数入口包进 `async` 后交给 `executor::new_kernel_task` | 纯内核任务不登记进程信息；K/boot 用 `new_kernel_task_init` |
 | trap 对 idle | 普通内核任务处理 | idle `Ready` 不入队、`TrapItem.task=None` | 避免 idle 进入就绪队列/被当作普通任务唤醒 |
 | 初始化顺序 | 只创建 init task | 主/次核在开中断前创建并登记 idle | 避免第一次无任务时没有 idle |
 

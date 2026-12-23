@@ -64,7 +64,7 @@ O3 已提供 handler、请求队列、派发任务和子服务任务接线；内
 
 O2 的 K-01/K-02/P-01 已落地：
 
-- `modules/trampoline/src/vsched2/shadow.rs`：每个 CPU 创建并登记 K；K 用 `new_ktask_init` 创建为空业务 Future 的 `Coroutine`，优先级设为 15，Arc 由静态 per-CPU 槽保存；主/副核初始化在 `kernel_init_main`/`kernel_init_secondary` 之后调用登记。
+- `modules/trampoline/src/vsched2/shadow.rs`：每个 CPU 创建并登记 K；K 用启动期纯内核构造入口 `new_kernel_task_init` 创建为空业务 Future 的 `Coroutine`，优先级设为 15，Arc 由静态 per-CPU 槽保存；主/副核初始化在 `kernel_init_main`/`kernel_init_secondary` 之后调用登记。
 - `modules/taskctx/src/task.rs`：新增 `TaskInner::set_trap_ctx_no_stack`，要求没有旧的未处理现场，只保存完整 `TrapFrame` 和 `Interrupt` 类型，不取当前内核栈。
 - `modules/trampoline/src/task_api.rs`：`save_shadow_trap_context` 用 `current_shadow_task()` 取 K，把完整现场保存到 K。
 - `modules/trampoline/src/arch/riscv/mod.rs`：slow path 按保存现场的 `SPP` 分类；用户同步异常和用户态发生的内核处理中断都保存到 K，分别传 `raw_trap_entry(0,0)`/`(1,0)`；内核异常/中断保存到当前内核任务，继续保持其原执行栈。在用户态处理的中断（`privilege == 1`）仍不实现，C8 `trap_entry` 的 `privilege == 0` 断言保留。
@@ -108,7 +108,7 @@ SMP=4 VSCHED2_DIR=target/vdso-inputs/vsched2 make build A=apps/thread_test
 
 ## 内核 PID 对齐与运行验证记录（2026-12-22）
 
-按用户确认，将 `KERNEL_EXECUTOR_ID` 从 1 改为 0，使内核执行器及其直接创建的内核任务 pid 与 C8 `PROCESS_INFO_TABLE` 的内核项（索引 0）一致。`Executor::spawn_raw`、`Executor::new_ktask_init` 和 `KERNEL_EXECUTOR.new_ktask` 继承该值；用户进程仍由 `process_init` 从 1 开始分配。带目标用户 pid 的子服务任务仍按原任务 pid 运行，O3 的 handler 和派发任务显式写 0 的路径不受影响。该修改与 O3 实现分开提交。
+按用户确认，将 `KERNEL_EXECUTOR_ID` 从 1 改为 0，使内核执行器及其直接创建的内核任务 pid 与 C8 `PROCESS_INFO_TABLE` 的内核项（索引 0）一致。`Executor::spawn_raw`、`executor::new_kernel_task`/`new_kernel_task_init` 和 `KERNEL_EXECUTOR.new_ktask` 继承该值；用户进程仍由 `process_init` 从 1 开始分配。带目标用户 pid 的子服务任务仍按原任务 pid 运行，O3 的 handler 和派发任务显式写 0 的路径不受影响。该修改与 O3 实现分开提交。
 
 默认日志关闭时，四条编译命令均通过：
 
@@ -132,7 +132,7 @@ SMP=4 VSCHED2_DIR=target/vdso-inputs/vsched2 make build A=apps/thread_test
 
 2026-12-23 按用户确认补齐子服务收尾：`executor::exit` 清理进程/线程记录后改为调用调度器 `exit_current`，不再直接写 `Exited`；O3 trap 子服务完成 `complete_trap` 和控制流返回后调用 `executor::exit(0)`，清理 `new_ktask` 登记的 `signal_modules` 项并由调度器退出。原任务由 `complete_trap` 发布，随后恢复。`SMP=1` 的 `LOG=info` 构建运行到 `test passed!`，日志出现 `exit task id 6/107/108/109/110` 等子服务退出记录，无 panic；`SMP=1`、`SMP=4` 的默认日志构建和运行也都到 `test passed!`（退出码 0）。`thread_test` 仍受 C9 idle 阻塞。内核任务构造与退出接口的对应见 [A8](../../../design/os-adaptation/a8-sched-api-integration.md#内核任务构造与退出接口)。
 
-2026-12-23 随后按 Q-017 统一纯内核任务登记：新增 `executor::new_kernel_task`（pid=0、内核地址空间、不登记 `signal_modules`/`TID2TASK`、不自动发布）；handler 和 trap 派发任务改写该入口，`KERNEL_EXECUTOR.new_ktask` 不再是纯内核任务入口；原来的初始化期 `block_on` 辅助函数已删除。`SMP=1`、`SMP=4` 的 `coroutine_test` 均构建并运行到 `test passed!`；`thread_test` 仍受 C9 idle 阻塞。退出接口统一问题登记为 [Q-018](../../../questions.md)，详见 [A8 的退出接口统一调查](../../../design/os-adaptation/a8-sched-api-integration.md#退出接口统一调查)。
+2026-12-23 随后按 Q-017 统一纯内核任务登记：新增 `executor::new_kernel_task`（pid=0、内核地址空间、不登记 `signal_modules`/`TID2TASK`、不自动发布）和 `executor::new_kernel_task_init`（启动期使用内核页表 token、初始 `Running`）；handler 和 trap 派发任务改写前者，K 和 boot 改写后者；`Executor::new_ktask_init` 删除，原来初始化期的 `block_on` 辅助也删除。旧 `IS_ASYNC`、TAIC 路径仍是进程内内核任务，保留 `new_ktask` 到 A5/O5 处理；O3 子服务继续使用目标 `Executor::new_ktask`。`SMP=1`、`SMP=4` 的 `coroutine_test` 均构建并运行到 `test passed!`；`thread_test` 仍受 C9 idle 阻塞。退出接口统一问题登记为 [Q-018](../../../questions.md)，详见 [A8 的退出接口统一调查](../../../design/os-adaptation/a8-sched-api-integration.md#退出接口统一调查)。
 
 已知未处理项：
 
