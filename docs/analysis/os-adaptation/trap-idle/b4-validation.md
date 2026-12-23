@@ -130,10 +130,12 @@ SMP=4 VSCHED2_DIR=target/vdso-inputs/vsched2 make build A=apps/thread_test
 
 内核 pid=0 的 `current_executor()` 查找已于 2026-12-23 补齐：内核任务直接返回 `KERNEL_EXECUTOR`，不再依赖 `PID2PC[0]` 是否已由 `load_app` 等路径登记。`SMP=1` 和 `SMP=4` 的 `coroutine_test` 均重新构建并运行到 `test passed!`（退出码 0）；该测例没有直接调用 `current_executor()`，因此这些运行结果只用于回归，不能单独证明新增分支。代码见 `modules/executor/src/api.rs`。
 
+2026-12-23 按用户确认补齐子服务收尾：`executor::exit` 清理进程/线程记录后改为调用调度器 `exit_current`，不再直接写 `Exited`；O3 trap 子服务完成 `complete_trap` 和控制流返回后调用 `executor::exit(0)`，清理 `new_ktask` 登记的 `signal_modules` 项并由调度器退出。原任务由 `complete_trap` 发布，随后恢复。`SMP=1` 的 `LOG=info` 构建运行到 `test passed!`，日志出现 `exit task id 6/107/108/109/110` 等子服务退出记录，无 panic；`SMP=1`、`SMP=4` 的默认日志构建和运行也都到 `test passed!`（退出码 0）。`thread_test` 仍受 C9 idle 阻塞。内核任务构造与退出接口的对应见 [A8](../../../design/os-adaptation/a8-sched-api-integration.md#L37)。
+
 已知未处理项：
 
-- `Executor::new_ktask` 会把子服务任务插入目标 Executor 的 `signal_modules`；C8 下子服务任务结束后由调度器释放，不经过 `executor::exit`，该表项目前不会自动清除。长时间 trap 运行会积累；O3 计划未定义这条清理路径。
-- 子服务任务收尾、原任务/进程生命周期和 `executor::exit` 的调度器适配尚未纳入 O3 计划；按用户 2026-12-23 的指示，另在 [A8](../../../design/os-adaptation/a8-sched-api-integration.md) 记录差距和拆分计划。
+- 在途子服务与原进程并发销毁时，`executor::exit` 仍通过 `current_executor()` 查 `PID2PC`，并要求 `signal_modules` 中仍有本任务项；原进程先删除 `PID2PC` 或清空 `signal_modules` 时，服务收尾会失败。当前未验收用户来源 trap，但该生命周期问题已登记在 [A8](../../../design/os-adaptation/a8-sched-api-integration.md#L55)。
+- 用户来源 trap 的 `exit` 系统调用应退出 K 中保存的用户任务，而普通 trap 子服务退出只恢复用户任务；两者语义不同，以及遗留 `IS_ASYNC` 分支，均留待 A5/O5 和 A8-O1b-2。
 - 外部中断的 PLIC ack 仍是平台 TODO；当前只有定时器路径在 `slow_path_entry` 的 `set_oneshot_timer(u64::MAX)` 中完成入口前清源，外部中断接入时必须遵守同一顺序。
 
 ## OS 与 vsched2 的验证分工
