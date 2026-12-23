@@ -128,10 +128,12 @@ SMP=4 VSCHED2_DIR=target/vdso-inputs/vsched2 make build A=apps/thread_test
 
 结论：内核任务 pid=1 的调度阻塞已解除；O3 的定时器 trap 委派路径在单核有实测证据，`coroutine_test` 单核和四核均通过。多核多 handler 并发、用户来源 trap、K 恢复，以及需要 idle 的线程 `sleep` 场景仍未完整验证，T05/B-RUN 尚未整体通过。
 
+内核 pid=0 的 `current_executor()` 查找已于 2026-12-23 补齐：内核任务直接返回 `KERNEL_EXECUTOR`，不再依赖 `PID2PC[0]` 是否已由 `load_app` 等路径登记。`SMP=1` 和 `SMP=4` 的 `coroutine_test` 均重新构建并运行到 `test passed!`（退出码 0）；该测例没有直接调用 `current_executor()`，因此这些运行结果只用于回归，不能单独证明新增分支。代码见 `modules/executor/src/api.rs`。
+
 已知未处理项：
 
 - `Executor::new_ktask` 会把子服务任务插入目标 Executor 的 `signal_modules`；C8 下子服务任务结束后由调度器释放，不经过 `executor::exit`，该表项目前不会自动清除。长时间 trap 运行会积累；O3 计划未定义这条清理路径。
-- 内核 pid 对齐后，纯内核 app 的 `PID2PC[0]` 仍只在 `load_app` 等进程登记路径插入；若内核任务调用 `current_executor()`，在尚未登记用户进程时可能找不到 pid=0。本次测试路径未调用该函数，后续内核服务/页错误路径使用前需要补齐或改为直接返回 `KERNEL_EXECUTOR`。
+- 子服务任务收尾、原任务/进程生命周期和 `executor::exit` 的调度器适配尚未纳入 O3 计划；按用户 2026-12-23 的指示，另在 [A8](../../../design/os-adaptation/a8-sched-api-integration.md) 记录差距和拆分计划。
 - 外部中断的 PLIC ack 仍是平台 TODO；当前只有定时器路径在 `slow_path_entry` 的 `set_oneshot_timer(u64::MAX)` 中完成入口前清源，外部中断接入时必须遵守同一顺序。
 
 ## OS 与 vsched2 的验证分工
