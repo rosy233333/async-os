@@ -45,6 +45,11 @@ pub fn current_task() -> CurrentTask {
 
 pub async fn current_executor() -> Arc<Executor> {
     let current_task = current_task();
+    // 内核任务 pid 与 C8 内核进程项一致为 0；纯内核 app 尚未登记用户进程时
+    // PID2PC[0] 可能不存在，内核任务应直接取得内核 Executor。
+    if current_task.get_process_id() == KERNEL_EXECUTOR_ID {
+        return KERNEL_EXECUTOR.clone();
+    }
     let current_process = Arc::clone(
         PID2PC
             .lock()
