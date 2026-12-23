@@ -153,7 +153,7 @@ async-os 中协程与线程是平级的，且可以互相转化：协程可以�
 - C7 `5cad8c6` 的 handler 入口 `trap_handler(_reserved)` 是**同步函数**；队列空时由它内部的 `next_or_wait` + `resched` 等待，不使用 `block_async`/`block_poll`，入口直到 CPU 停止才返回；
 - async-os 当前只有 Future 创建入口，可用 `async move { trap_handler(core::ptr::null()) }` 包装该同步函数并交给现有协程构造器；C7/C8 接受初始 `Coroutine`，第一次 poll 进入同步循环，队列空时 `resched` 由 OS 保存为 `Thread`，以后恢复的是该函数栈，不重新 poll 同一个 Future（C7-10/C8-10）；
 - 上述内层 `resched` 恢复后，由 C8 的 yield/block/park 包装在真实任务栈上调用 `resume_current_thread()` 并恢复该任务保存的 IRQ 状态；OS 的 `restore_thread_context` 不提前开中断；恢复后的同步循环不重新进入 Future poll。若 handler 的同步入口最终返回，poll 正常返回时 OS 应报告 `Coroutine`（见 A2）；
-- 创建 handler 的初始化路径是同步函数，可以用本模块的 `block_on` 调用异步任务创建入口；handler 的初始中断状态应设为关中断，恢复协程时按其保存的中断状态恢复，不把“恢复”解释为强制开中断；
+- 创建 handler 的初始化路径是同步函数；纯内核任务使用不自动发布的 `executor::new_kernel_task` 创建，handler 在登记前不会被调度；handler 的初始中断状态应设为关中断，恢复协程时按其保存的中断状态恢复，不把“恢复”解释为强制开中断；
 - 如系统提供线程构造入口，也可以 `Thread` 直接进入同一同步函数；C7 接受 `Thread` 或 `Coroutine`，拒绝初始 `Trap`。不新增线程构造器不是接口前提，而是 async-os 当前入口的约束；
 - idle 用 `async move { idle_entry() }` 创建，不要求独立内核栈（A4）；
 - 子服务任务按 trap 处理逻辑选择协程或线程；同一套 `TaskInner`/调度入口，不新增 `Shadow` 种类。

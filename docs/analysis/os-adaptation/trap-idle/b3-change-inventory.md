@@ -20,7 +20,7 @@ applies_to:
 
 - **D-01 已决定**：K 创建时没有已保存的 Trap 上下文，用空业务 Future 构造普通内核任务，初始 `context_type = Coroutine`；不为 K 做 `context_type` 特判，首次 trap 保存后再成为 `Trap`。C8 已删除 `register_shadow_task` 的初始 `Trap` 检查，改为真实保存后的 `begin` 检查；OS 不做特判。
 - **K 初始状态已决定**：K 创建/登记前不要求 `Running`，只要求不是 `Exited`；`register_shadow_task` 成功后由调度模块把它设为 `Running`。
-- **H-01 已决定**：同步初始化路径用 [vsched2/mod.rs 的 `block_on`](../../../../modules/trampoline/src/vsched2/mod.rs)（`block_on` 在该文件的第 678 行）调用异步 `new_ktask`，不新增同步任务构造器。handler 的初始中断状态设为关中断；恢复协程按其保存的中断状态恢复，不依赖恢复时强制开中断。
+- **H-01 已决定（12/23 更新）**：同步初始化路径改用不自动发布的纯内核构造入口 `executor::new_kernel_task`，不再用 `block_on` 调用异步 `new_ktask`；handler/派发任务不登记 `signal_modules`。handler 的初始中断状态设为关中断；恢复协程按其保存的中断状态恢复，不依赖恢复时强制开中断。
 - **D-03 已决定**：O3 初始版本把所有现有 trap 请求都交给子服务任务，`TrapInfo::handle` 返回 `1`；`0` 内联路径保留接口能力。未来工作见文末。
 - **S-03 的 `task=None` 归属（用户确认）**：内核外部中断没有用户现场，子服务任务按内核空间处理（`KERNEL_EXECUTOR`，pid=0）；带 `task` 的请求仍按原任务 pid 选择目标 vspace。
 
@@ -50,7 +50,7 @@ applies_to:
 | K-02 | K 与普通 trap 共用 `set_stack_ctx`；C8 的 K 不占内核栈 | 增加不取当前栈的内部保存路径：用户 trap（同步异常或中断）把完整 `TrapFrame` 独立存入 K，`kstack` 为空；`restore_trap_context` 消费现场并允许当前调度栈恢复，该栈仍归调度器并在下一次用户 trap 回收；内核 trap 继续带栈保存；写回保留两种所有权 | K-01、P-01、A3/C8-09 | O2 |
 | P-01 | slow path 对所有 trap 都保存到 `current_task`（`modules/trampoline/src/arch/riscv/mod.rs:83-173`） | 读保存的 `SPP`/原因：用户 trap（同步异常或中断）取 K，按 K-02 无栈保存，再按异常/中断传 `raw_trap_entry(0/1,0)`；内核 trap 保存到当前任务并保留其栈；保留 fast path 1024；保持 `IN_KERNEL` 更新前读值、第二参数恒 0 | K-01、K-02、A3/C8 | O2 |
 | T-01 | Thread 恢复和协程返回已有基础实现，C8 调整栈/IRQ 交接 | 核对 `restore_thread_context` 不提前开中断；线程返回包装和未来初始 Thread 启动包装调用 `resume_current_thread()`；协程内 resched 后线程上下文恢复后要求 `context_type` 回到 `Coroutine`，C8 在 poll 返回后检查；活动栈不提前释放；O2/O3 不新增初始 Thread | A2、K-01、C8-04/C8-10 | O2/O3 验证 |
-| H-01 | 无 handler；`new_handler` 已删除；`new_ktask` 是 async（`modules/executor/src/executor.rs:983-1008`） | 每 CPU 创建 handler：用现有 Future 入口包装 `trap_handler(null)`，在同步初始化中用 `block_on` 调 `new_ktask`；初始 `Coroutine`、状态 `Ready`/`Blocked`、初始 pid=0、优先级最高、初始中断状态关中断；保存 Arc；`register_trap_handler` 并检查返回值 | C8 handler API、复用的 `block_on`/Future 入口 | O3 |
+| H-01 | 无 handler；`new_handler` 已删除；纯内核构造曾只能经异步 `new_ktask`+`block_on` | 每 CPU 创建 handler：用现有 Future 入口包装 `trap_handler(null)`，用不自动发布的 `executor::new_kernel_task` 创建；初始 `Coroutine`、状态 `Ready`/`Blocked`、初始 pid=0、优先级最高、初始中断状态关中断；保存 Arc；`register_trap_handler` 并检查返回值 | C8 handler API、Future 入口、纯内核构造入口 | O3 |
 | H-02 | `TrapInfo::handle` 仍 `block_on(vsched2_trap_handle)`（`modules/trampoline/src/vsched2/mod.rs:383-393`） | 改为非阻塞：O3 初始所有现有请求返回 `1`；委派路径把请求入队，不创建任务、不分配、不等待 OS 锁；`0` 路径保留接口能力；不保留 `new_handler` 或异常返回到旧阻塞路径 | S-01、D-03 已决定 | O3 |
 | S-01 | 无全局请求队列 | 增加固定容量静态队列；槽字段保留 `TrapFrame`、`task`、`is_shadow`（Q-015 已决定），用 `size_of`/编译期断言核对，容量按 A3 的 `CPU_NUM × 256`（OS 用 `axconfig::SMP`，构建仍需保证 `SMP=CPU_NUM`）；补内部现场写回接口 | H-02、A3/Q-012、Q-015 | O3 |
 | S-02 | 无派发任务、无内核服务阻塞队列 | 初始化时分配一个全局内核阻塞队列号；创建一个全局派发任务并保存引用和队列号；任务在队列上等待，排空后重新阻塞；从请求队列取一项后释放队列锁再创建/等待；handler 在释放队列锁后调用 `wake` | S-01、C8 block queue API、Q-012 | O3 |
@@ -64,7 +64,7 @@ applies_to:
 ### K/handler 的同步初始化和任务所有权
 
 - `TaskInner::new` 的名字特判同时决定默认优先级和 IRQ wrapper（`modules/taskctx/src/task.rs:303-351`）：handler 必须保持最高优先级并运行在关中断入口；K 必须是最低优先级且不进入普通就绪队列；实现不能把正确性只依赖名称特判，要显式设置。
-- `new_ktask` 需要异步的 `memory_set`/`signal_modules` 锁，而 `init_vsched2`/`init_vsched2_secondary` 是同步入口。使用 [vsched2/mod.rs 的 `block_on`](../../../../modules/trampoline/src/vsched2/mod.rs)（第 678 行）调用异步 `new_ktask`，不新增同步任务构造器。K 用空业务 Future 创建为初始 `Coroutine`，不占内核栈、初始状态不要求 `Running`；handler 初始状态为 `Ready`、优先级 0、初始 pid=0、初始中断状态关中断，并从 `Coroutine` 开始。恢复协程按保存的中断状态恢复。
+- `new_ktask` 需要异步的 `memory_set`/`signal_modules` 锁，而 `init_vsched2`/`init_vsched2_secondary` 是同步入口。12/23 起纯内核任务改用不自动发布、同步的 `executor::new_kernel_task`；旧的 `block_on` 初始化辅助已删除。K 用空业务 Future 创建为初始 `Coroutine`，不占内核栈、初始状态不要求 `Running`；handler 初始状态为 `Ready`、优先级 0、初始 pid=0、初始中断状态关中断，并从 `Coroutine` 开始。恢复协程按保存的中断状态恢复。
 - K/handler 的 Arc 至少保活到 CPU 下线；C7/C8 只保存裸指针，OS 的静态存储/生命周期必须明确。子服务任务在 `complete_trap` 前也必须保活，并在退出后按 OS 现有任务退出/释放规则处理。
 - handler 的首个 Future poll 必须进入 C7/C8 的同步循环；之后等待时保存为 Thread，不能重新 poll 同一个在途 Future（A3/C7-10）；C8 的返回包装负责恢复 IRQ，不能在 `restore_thread_context` 中提前开中断。这不是新增线程构造器，但要求初始化路径保留 Future 入口语义。
 
@@ -126,7 +126,7 @@ C8 + O2/O3 ─────> 普通 trap/K 恢复和 T-01 的运行验证（B-RUN
 ## 需保留或暂不混用的旧代码
 
 - `TaskInner::new_user`/`utrap_frame` 是 A2 标记的旧用户任务表示；A5 前可能仍有调用点，不能把它们当作 K/idle 的构造路径或用于验证用户来源 trap。当前 `Task::is_kernel` 恒为真（`modules/trampoline/src/vsched2/mod.rs:214-216`），不能据此把旧用户任务当目标用户任务库。
-- 旧的 `vsched2_trap_handle` 已删除；`block_on` 现在只用于初始化期任务创建，不能再作为 handler 的处理路径。`Context::into_user_context` 已由 C8 删除、OS 已移除，不能再作为用户恢复路径。
+- 旧的 `vsched2_trap_handle` 已删除；`block_on` 初始化辅助也已删除，不能再作为 handler 的处理路径。`Context::into_user_context` 已由 C8 删除、OS 已移除，不能再作为用户恢复路径。
 - `SCHEDULER_WAIT_CONTEXT` 的旧等待路径在 C7/C8 已拒绝无 idle 运行；O4 不得通过恢复它来规避 C9。
 - C8 的 `trap_entry` 仍要求该 CPU 的 K 和 handler 已登记；K 现场和线程恢复必须遵守 C8-09/10，本组不修改 vsched2，也不以绕过失败断言的方式宣称 trap 可运行。
 
@@ -138,7 +138,7 @@ C8 + O2/O3 ─────> 普通 trap/K 恢复和 T-01 的运行验证（B-RUN
 | D-02 保存现场写回/请求槽形状（已决定，Q-015） | A3、TrapInfo 生命周期、C8 恢复 | 保留 `TrapFrame` 副本，任务指针用于 complete；补内部写回接口 |
 | D-03 内联/委派分类（已决定） | O3 handler 实际行为和验收范围 | 当前全部委派；未来 syscall 分类列入后续工作 |
 | C7/C8 K/handler/complete 与 block queue 接口 | 内核 trap 路径与调度器协作 | B2、C8 `c3ac7fc`（无 tag，不是 S0） |
-| 异步创建 + `block_on`/初始 IRQ 状态 | handler/dispatcher 初始化、任务生命周期 | B2/B3 实现约束；不改变对外 API |
+| 纯内核构造 + 初始 IRQ 状态 | handler/dispatcher 初始化、任务生命周期 | B2/B3 实现约束；新增 OS 内部/公开构造入口，不改变 vsched2 接口 |
 | C9 idle 接口 | O4 的启动条件 | 等 C9 到达后补 B-API/B 文档与 C0 |
 
 本组不预设实现代码；C8 的 K 初始登记检查已解除，**无栈 K 现场和线程/协程返回契约的增量评审仍是 O2/O3 的实现前置**；增量确认后按 [C0](../../../plans/0001-scheduler-adaptation/trap-idle/c0-slices.md) 开工。

@@ -25,7 +25,7 @@ applies_to:
 | K-02 K 无栈现场保存/恢复 | 代码审查用户 trap 保存不调用会取栈的 `set_stack_ctx`、K 的 `kstack` 为空、内核 trap 的原执行栈仍由其上下文持有；审查两类 trap 都更换 `sscratch` 预保存栈；审查 `run_shadow_task` 不读取 K.thread_stack，也不在 `sret` 前释放当前调度栈；B-RUN 验证现场消费、重复 trap 和下一次用户 trap 的栈回收 | O2、A2/A3、C8 | K 不占内核栈；K 的 `kstack` 为空；内核任务原执行栈保留；两类 trap 都更换 `sscratch`；K 恢复使用调度器当前栈，下一次用户 trap 回收它 |
 | P-01 trap 分类 | 反汇编/代码审查 slow path 的 `SPP`/`IN_KERNEL` 顺序；对照用户同步异常、用户态发生的内核处理中断、内核异常、内核中断、fast path 1024；T05 执行内核来源 trap | O2、C8 运行 | 保存位置正确；不改写 `IN_KERNEL` 旧值；用户同步异常和内核处理的中断都走 K，异常/中断分别传 0/1；在用户态处理的中断仍未实现 |
 | T-01 线程恢复/协程返回 | 代码审查 `restore_thread_context` 不提前开中断；yield/block/park 包装和未来初始 Thread 启动包装调用 `resume_current_thread()`；审查协程内 resched 后线程上下文恢复后 `context_type` 回到 `Coroutine`，C8 在 poll 返回后检查；OS 不释放活动栈；B-RUN 用 coroutine/thread 测例回归 | O2/O3、A2、C8 | 线程 IRQ 恢复点正确；协程仍在原 poll 返回；线程上下文恢复后 `context_type` 回到 `Coroutine`；栈所有权归调度器；O2/O3 不新增初始 Thread |
-| H-01 handler 创建/登记 | 1/4 核编译；审查每 CPU handler 数量、实际 `cpu_id`、Future 入口、通过 `block_on` 创建、初始 pid/状态/优先级/IRQ 状态、Arc 存活、`register_trap_handler` 返回值；T05 验证 handler 运行 | O3、C8 handler API、C8 运行 | 每 CPU 一个 handler；初始中断状态关中断；登记成功后为 `Blocked`；handler 不创建任务 |
+| H-01 handler 创建/登记 | 1/4 核编译；审查每 CPU handler 数量、实际 `cpu_id`、Future 入口、通过 `executor::new_kernel_task` 创建（12/23 前为 `block_on(new_ktask)`）、初始 pid/状态/优先级/IRQ 状态、Arc 存活、`register_trap_handler` 返回值；T05 验证 handler 运行 | O3、C8 handler API、C8 运行 | 每 CPU 一个 handler；初始中断状态关中断；登记成功后为 `Blocked`；handler 不创建任务 |
 | H-02 `handle` 语义 | 审查 `handle` 只走 Q-012 的 `0`/`1`/`-1` 路径；静态确认没有 `block_on`/`new_ktask`/分配；O3 当前所有现有请求返回 `1`；C8 主机测试覆盖库内 0/1/-1；T05 验证 OS 路径 | O3、C8 运行 | 所有现有请求走委派；handler 不在处理期间阻塞；请求所有权正确；未来 syscall 分类另行工作 |
 | S-01 请求队列 | 编译期 `size_of`/容量断言；审查无分配入队、满队列返回 `-1`、handler 释放锁后才唤醒；T05 并发委派；Q-015 保持请求槽含 `TrapFrame` 副本 | O3、C8 运行 | 当前 Q-012/Q-015 槽/容量与 A3 一致；无半入队/丢请求；队列满走 panic 语义 |
 | S-02 派发任务 | 审查全局唯一、单阻塞队列号、非按 CPU、排空后再阻塞、等待缓存通知；T05 多 CPU/多 handler 委派 | O3、C8 运行 | 所有 handler 唤醒同一派发者；空醒后重查；不漏通知 |
@@ -130,13 +130,15 @@ SMP=4 VSCHED2_DIR=target/vdso-inputs/vsched2 make build A=apps/thread_test
 
 内核 pid=0 的 `current_executor()` 查找已于 2026-12-23 补齐：内核任务直接返回 `KERNEL_EXECUTOR`，不再依赖 `PID2PC[0]` 是否已由 `load_app` 等路径登记。`SMP=1` 和 `SMP=4` 的 `coroutine_test` 均重新构建并运行到 `test passed!`（退出码 0）；该测例没有直接调用 `current_executor()`，因此这些运行结果只用于回归，不能单独证明新增分支。代码见 `modules/executor/src/api.rs`。
 
-2026-12-23 按用户确认补齐子服务收尾：`executor::exit` 清理进程/线程记录后改为调用调度器 `exit_current`，不再直接写 `Exited`；O3 trap 子服务完成 `complete_trap` 和控制流返回后调用 `executor::exit(0)`，清理 `new_ktask` 登记的 `signal_modules` 项并由调度器退出。原任务由 `complete_trap` 发布，随后恢复。`SMP=1` 的 `LOG=info` 构建运行到 `test passed!`，日志出现 `exit task id 6/107/108/109/110` 等子服务退出记录，无 panic；`SMP=1`、`SMP=4` 的默认日志构建和运行也都到 `test passed!`（退出码 0）。`thread_test` 仍受 C9 idle 阻塞。内核任务构造与退出接口的对应见 [A8](../../../design/os-adaptation/a8-sched-api-integration.md#L37)。
+2026-12-23 按用户确认补齐子服务收尾：`executor::exit` 清理进程/线程记录后改为调用调度器 `exit_current`，不再直接写 `Exited`；O3 trap 子服务完成 `complete_trap` 和控制流返回后调用 `executor::exit(0)`，清理 `new_ktask` 登记的 `signal_modules` 项并由调度器退出。原任务由 `complete_trap` 发布，随后恢复。`SMP=1` 的 `LOG=info` 构建运行到 `test passed!`，日志出现 `exit task id 6/107/108/109/110` 等子服务退出记录，无 panic；`SMP=1`、`SMP=4` 的默认日志构建和运行也都到 `test passed!`（退出码 0）。`thread_test` 仍受 C9 idle 阻塞。内核任务构造与退出接口的对应见 [A8](../../../design/os-adaptation/a8-sched-api-integration.md#内核任务构造与退出接口)。
+
+2026-12-23 随后按 Q-017 统一纯内核任务登记：新增 `executor::new_kernel_task`（pid=0、内核地址空间、不登记 `signal_modules`/`TID2TASK`、不自动发布）；handler 和 trap 派发任务改写该入口，`KERNEL_EXECUTOR.new_ktask` 不再是纯内核任务入口；原来的初始化期 `block_on` 辅助函数已删除。`SMP=1`、`SMP=4` 的 `coroutine_test` 均构建并运行到 `test passed!`；`thread_test` 仍受 C9 idle 阻塞。退出接口统一问题登记为 [Q-018](../../../questions.md)，详见 [A8 的退出接口统一调查](../../../design/os-adaptation/a8-sched-api-integration.md#退出接口统一调查)。
 
 已知未处理项：
 
 - 在途子服务与原进程并发销毁时，`executor::exit` 仍通过 `current_executor()` 查 `PID2PC`，并要求 `signal_modules` 中仍有本任务项；原进程先删除 `PID2PC` 或清空 `signal_modules` 时，服务收尾会失败。当前未验收用户来源 trap，该生命周期问题已登记为 [Q-016](../../../questions.md)，详细分析在 [A8](../../../design/os-adaptation/a8-sched-api-integration.md#约束与风险)。
-- O3 的 handler 和派发任务由 `KERNEL_EXECUTOR.new_ktask` 创建，因而登记了 `signal_modules`；内核 main、`aos_api::spawn` 创建的纯内核任务不登记，K/boot 也不登记。没有内核任务登记 `TID2TASK`。纯内核任务的登记是否统一见 [Q-017](../../../questions.md)。
-- 用户来源 trap 的 `exit` 系统调用应退出 K 中保存的用户任务，而普通 trap 子服务退出只恢复用户任务；两者语义不同，以及遗留 `IS_ASYNC` 分支，均留待 A5/O5 和 A8-O1b-2。
+- 纯内核任务（spawn/main、handler、派发任务、K/boot）现在都不登记 `signal_modules`/`TID2TASK`；进程内 trap 子服务仍由目标 `Executor::new_ktask` 登记 `signal_modules`。纯内核任务与进程内任务能否共用一个退出入口、并按需清理这两张表，见 [Q-018](../../../questions.md)。
+- 用户来源 trap 的 `exit` 系统调用应退出 K 中保存的用户任务，而普通 trap 子服务退出只恢复用户任务；两者语义不同，以及遗留 `IS_ASYNC` 分支，均留待 A5/O5。
 - 外部中断的 PLIC ack 仍是平台 TODO；当前只有定时器路径在 `slow_path_entry` 的 `set_oneshot_timer(u64::MAX)` 中完成入口前清源，外部中断接入时必须遵守同一顺序。
 
 ## OS 与 vsched2 的验证分工

@@ -74,7 +74,7 @@ O2/O3 实施前没有 handler 路径，`new_handler` 已由 C7 删除；O3 已�
 
 OS 侧必须补上：
 
-- 用现有 Future 创建入口包装同步函数 `async move { libvsched2::api::trap_handler(ptr::null()) }`；`new_ktask` 是异步函数（`modules/executor/src/executor.rs:983-1008`），同步初始化路径可以直接使用本模块的 `block_on` 调用它（`modules/trampoline/src/vsched2/mod.rs:678`）。
+- 用现有 Future 创建入口包装同步函数 `async move { libvsched2::api::trap_handler(ptr::null()) }`；12/23 起 handler 使用不自动发布的纯内核构造入口 `executor::new_kernel_task`，不再通过 `block_on` 调用异步 `new_ktask`。
 - handler 的初始状态、pid、优先级和 IRQ 状态。A3 要求 handler 初始 pid=0、优先级最高、运行在关中断入口；handler 的初始中断状态设为关中断，恢复协程时按其保存的中断状态恢复，不把恢复解释为强制开中断。`TaskInner::new` 当前以名称 `trap_handler` 特判优先级和 IRQ wrapper（`modules/taskctx/src/task.rs:303-351`），实现不能把正确性只建立在名称上。
 - handler 初始为 `Coroutine`，队列空时 `resched` 后由 C8 的返回包装恢复 IRQ；恢复线程上下文不能提前开中断，不能重新 poll 在途 Future（C8-10/A2）。
 - handler 的 Arc 生命周期必须延伸到 CPU 下线；登记接口只保存裸指针，OS 不能在中途释放任务（B3 H-01/S-04）。

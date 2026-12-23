@@ -8,7 +8,7 @@
 
 > **12/22 C8 设计增量（已确认）**：B-API 已切到 C8 `c3ac7fc` 并完成 1/4 核编译；初始 `ContextType::Trap` 登记检查解除，普通 trap 门禁解除但仍要求 K/handler 已登记。A2/A3 已补入无栈 K 现场、Thread 恢复和 Coroutine 返回约定，trap/idle B1–B4/C0 同步补入 K-02/T-01；这些 C8 增量已确认。O2/O3 已实现并完成 1/4 核编译，内核任务 pid 已对齐为 0；`SMP=1/4` 的 `coroutine_test` 已通过（`SMP=1` 日志确认定时器 trap 委派），`thread_test` 仍受 C9 idle 阻塞，B-RUN 未整体通过。
 
-> **12/23 原调度 API 收口**：用户指出 `executor::exit` 未适配调度器退出，并要求核对原调度 API。审计确认低层 yield/block/exit 多数已接入，但进程退出、O3 服务任务收尾和遗留 `IS_ASYNC` 分支仍绕过调度器；新增 [A8](a8-sched-api-integration.md)（draft），不改变 A2/A3 的已定规则。用户确认“trap 后退出的是子服务任务，原用户任务恢复”，据此 O1b-1 已实现；A8 的其余 B/C 和用户退出系统调用语义仍待补。
+> **12/23 原调度 API 收口**：用户指出 `executor::exit` 未适配调度器退出，并要求核对原调度 API。审计确认低层 yield/block/exit 多数已接入，但进程退出、O3 服务任务收尾和遗留 `IS_ASYNC` 分支仍绕过调度器；新增 [A8](a8-sched-api-integration.md)（draft），不改变 A2/A3 的已定规则。用户确认“trap 后退出的是子服务任务，原用户任务恢复”，据此 O1b-1 已实现；随后纯内核任务统一不登记 `signal_modules`，新增不自动发布的 `executor::new_kernel_task`，handler/派发任务已切换。退出接口是否统一见 Q-018；A8 的其余 B/C 和用户退出系统调用语义仍待补。
 
 ## 索引
 
@@ -22,7 +22,7 @@
 | `a5-user-scheduler-context.md` | 每进程用户 Scheduler、用户 vtable、`into_user`/`into_kernel` | 未开始（Q-003） | A1–A3 | A5、O5 |
 | `a6-receive-queue-ipc.md` | VVAR 接收队列、跨进程唤醒、进程生命周期 | 未开始 | A1、A2、A5 | A6、O6 |
 | [a7-test-build.md](a7-test-build.md) | 构建、模板 ABI、内核与后续联调验收 | decided（2026-12-21 组评审通过；Q-009、Q-014） | 构建随 A1，场景随各设计 | A7、O0–O7 |
-| [a8-sched-api-integration.md](a8-sched-api-integration.md) | 原调度 API 的调度器接入、退出策略与服务任务收尾 | draft（2026-12-23；O1b-1 已实现，B/C 待补） | A2、A3、A5 | A8、O1b |
+| [a8-sched-api-integration.md](a8-sched-api-integration.md) | 原调度 API 的调度器接入、退出策略与服务任务收尾 | draft（2026-12-23；O1b-1/O1b-2 已实现，Q-018 待决） | A2、A3、A5 | A8、O1b |
 
 ## 阅读顺序
 
