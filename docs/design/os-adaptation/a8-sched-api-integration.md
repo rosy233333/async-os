@@ -63,6 +63,8 @@ Q-017 已实施：handler、派发任务改用 `executor::new_kernel_task`，不
 
 调度器层已经统一：所有任务最终都通过 `exit_current`/Future 返回退出；`executor::exit` 只是在调度器退出前执行 OS 清理。差异在 OS 层：纯内核任务没有进程登记；trap 子服务有 `signal_modules`，并且进程用户事件还会执行 leader/退出信号等策略。
 
+注意：当前退出策略的差异依据是是否登记 `signal_modules`/`TID2TASK`，而不只是地址空间。`task=None` 的 trap 子服务目标为 pid=0/内核地址空间，仍由 `KERNEL_EXECUTOR.new_ktask` 创建并登记 `signal_modules`（供 `executor::exit` 收尾）；纯内核 main/handler 不登记。
+
 统一是可行的，但有两种做法：
 
 1. **按存在性清理（最小改动）**：把 `signal_modules` 查找改为可空，`TID2TASK` 和 `signal_modules` 只在存在时删除，`clear_child_tid` 跳过内核任务，最后调用 `exit_current`。纯内核任务和进程内服务即可调用同一个退出入口。
