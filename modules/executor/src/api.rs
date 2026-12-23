@@ -1,7 +1,7 @@
 use crate::{
     flags::WaitStatus, futex::futex_wake, send_signal_to_process, send_signal_to_thread,
-    CurrentExecutor, Executor, KERNEL_EXECUTOR, KERNEL_EXECUTOR_ID, PID2PC, TID2TASK,
-    UTRAP_HANDLER,
+    CurrentExecutor, Executor, KERNEL_EXECUTOR, KERNEL_EXECUTOR_ID, KERNEL_PAGE_TABLE_TOKEN,
+    PID2PC, TID2TASK, UTRAP_HANDLER,
 };
 use alloc::{boxed::Box, string::String, sync::Arc};
 use axsignal::signal_no::SignalNo;
@@ -79,6 +79,22 @@ where
         0,
         Box::pin(f()),
     )))
+}
+
+/// 创建一个不自动发布的启动期纯内核任务。
+///
+/// 与 [`new_kernel_task`] 相同，不登记 `signal_modules`/`TID2TASK`；额外的区别是
+/// 使用内核页表 token，并创建为 `Running`，供每 CPU 的初始 boot 任务和 K 使用。
+/// 调用方仍负责登记（K 用 `register_shadow_task`，boot 交给调度器入口）。
+pub fn new_kernel_task_init<F, T>(f: F, name: String) -> TaskRef
+where
+    F: FnOnce() -> T,
+    T: Future<Output = isize> + 'static,
+{
+    let task = new_kernel_task(f, name);
+    task.set_page_table_token(*KERNEL_PAGE_TABLE_TOKEN);
+    task.set_state(TaskState::Running);
+    task
 }
 
 /// Spawns a new task with the given parameters.

@@ -10,7 +10,7 @@ use axhal::{
     arch::send_ipi,
     mem::{phys_to_virt, VirtAddr},
 };
-use executor::{current_task, current_task_may_uninit, KERNEL_EXECUTOR};
+use executor::{current_task, current_task_may_uninit, new_kernel_task_init};
 use kernel_guard::{BaseGuard, IrqSave, NoPreemptIrqSave};
 use sync::Mutex;
 use taskctx::{TaskStack, TaskState, TrapFrame};
@@ -566,7 +566,7 @@ pub(crate) fn init_vsched2() {
     libvsched2::init_vtable_VSpace::<VSpaceImpl>();
 
     let mut init_stack = Box::new(Stack(TaskStack::new_init()));
-    let init_task = KERNEL_EXECUTOR.new_ktask_init("boot".into(), Box::pin(async { 0 }));
+    let init_task = new_kernel_task_init(|| async { 0 }, "boot".into());
     libvsched2::kernel_init_main(
         Box::into_raw(init_stack) as _,
         Arc::into_raw(init_task) as _,
@@ -579,7 +579,7 @@ pub(crate) fn init_vsched2() {
 #[cfg(feature = "smp")]
 pub(crate) fn init_vsched2_secondary() {
     let mut init_stack = Box::new(Stack(TaskStack::new_init()));
-    let init_task = KERNEL_EXECUTOR.new_ktask_init("boot".into(), Box::pin(async { 0 }));
+    let init_task = new_kernel_task_init(|| async { 0 }, "boot".into());
     libvsched2::kernel_init_secondary(
         Box::into_raw(init_stack) as _,
         Arc::into_raw(init_task) as _,

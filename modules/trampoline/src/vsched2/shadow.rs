@@ -5,8 +5,8 @@
 
 use core::sync::atomic::{AtomicPtr, Ordering};
 
-use alloc::{boxed::Box, sync::Arc};
-use executor::KERNEL_EXECUTOR;
+use alloc::sync::Arc;
+use executor::new_kernel_task_init;
 use taskctx::{SchedPolicy, SchedStatus};
 
 static K_TASKS: [AtomicPtr<()>; axconfig::SMP] =
@@ -24,7 +24,7 @@ pub(crate) fn init_current_cpu() {
     );
 
     // 初始化期使用同步任务构造路径；K 不进入 TID2TASK/signal 表，也不需要内核栈。
-    let task = KERNEL_EXECUTOR.new_ktask_init("k-shadow".into(), Box::pin(async { 0 }));
+    let task = new_kernel_task_init(|| async { 0 }, "k-shadow".into());
     assert!(!task.have_stack_ctx(), "K must start as Coroutine");
     task.set_sched_status(SchedStatus {
         policy: SchedPolicy::SCHED_FIFO,
