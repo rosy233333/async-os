@@ -60,28 +60,41 @@ pub async fn current_executor() -> Arc<Executor> {
     current_process
 }
 
+/// 创建一个不自动发布的纯内核任务。
+///
+/// 任务固定 pid 0、内核地址空间，不登记 `signal_modules`/`TID2TASK`，创建后为
+/// `Ready` 但不入调度器队列。调用方在完成必要的登记或初始化后负责首次
+/// `push_task`/`push_task_into_process`；需要创建后立即发布的纯内核任务使用
+/// [`spawn`]/[`spawn_raw`]。纯内核任务通过 Future 返回或调度器 `exit_current`
+/// 结束，不能调用 [`exit`]（它要求进程内的 `signal_modules` 登记）。
+pub fn new_kernel_task<F, T>(f: F, name: String) -> TaskRef
+where
+    F: FnOnce() -> T,
+    T: Future<Output = isize> + 'static,
+{
+    Arc::new(Task::new(TaskInner::new(
+        name,
+        KERNEL_EXECUTOR_ID,
+        Arc::new(SpinNoIrq::new(Scheduler::new())),
+        0,
+        Box::pin(f()),
+    )))
+}
+
 /// Spawns a new task with the given parameters.
 ///
 /// Returns the task reference.
 ///
 /// 这是纯内核任务：固定 pid 0、内核地址空间，且不登记 `signal_modules`/`TID2TASK`。
-/// 任务结束时由 Future 返回或调度器 `exit_current` 完成，不能调用 [`exit`]；
-/// 需要运行在目标用户进程地址空间、并登记进程内信息的任务使用
+/// 创建后立即发布；任务结束时由 Future 返回或调度器 `exit_current` 完成，不能调用
+/// [`exit`]；需要运行在目标用户进程地址空间、并登记进程内信息的任务使用
 /// [`Executor::new_ktask`]。
 pub fn spawn_raw<F, T>(f: F, name: String) -> TaskRef
 where
     F: FnOnce() -> T,
     T: Future<Output = isize> + 'static,
 {
-    // let scheduler = &*KERNEL_SCHEDULER;
-    let task = Arc::new(Task::new(TaskInner::new(
-        name.clone(),
-        KERNEL_EXECUTOR_ID,
-        // scheduler.clone(),
-        Arc::new(SpinNoIrq::new(Scheduler::new())),
-        0,
-        Box::pin(f()),
-    )));
+    let task = new_kernel_task(f, name.clone());
     // scheduler.lock().add_task(task.clone());
     let res = libvsched2::api::push_task_into_current(Arc::into_raw(task.clone()) as *const ());
     assert!(res);

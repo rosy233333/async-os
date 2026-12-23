@@ -6,7 +6,7 @@
 use core::sync::atomic::{AtomicPtr, Ordering};
 
 use alloc::{boxed::Box, sync::Arc};
-use executor::KERNEL_EXECUTOR;
+use executor::new_kernel_task;
 use taskctx::{SchedPolicy, SchedStatus};
 
 static HANDLER_TASKS: [AtomicPtr<()>; axconfig::SMP] =
@@ -28,7 +28,7 @@ pub(crate) fn init_current_cpu() {
         libvsched2::trap_handler(core::ptr::null());
         0
     });
-    let task = super::block_on(KERNEL_EXECUTOR.new_ktask("trap_handler".into(), future));
+    let task = new_kernel_task(move || future, "trap_handler".into());
 
     // 显式设置 A3/H-01 要求的初始身份、优先级和中断状态，不以名称特判作为唯一依据。
     assert!(

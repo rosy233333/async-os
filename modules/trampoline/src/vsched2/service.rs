@@ -10,7 +10,7 @@ use core::{
 };
 
 use alloc::{boxed::Box, format, sync::Arc};
-use executor::{Executor, KERNEL_EXECUTOR, PID2PC};
+use executor::{new_kernel_task, Executor, KERNEL_EXECUTOR, PID2PC};
 use spinlock::SpinNoIrq;
 use taskctx::{SchedPolicy, SchedStatus, TrapFrame};
 
@@ -100,9 +100,7 @@ pub(crate) fn init_primary() {
         "trap dispatcher block queue already initialized"
     );
 
-    let task = super::block_on(
-        KERNEL_EXECUTOR.new_ktask("trap-dispatch".into(), Box::pin(dispatch_loop(block_queue))),
-    );
+    let task = new_kernel_task(move || dispatch_loop(block_queue), "trap-dispatch".into());
     assert!(
         !task.have_stack_ctx(),
         "trap dispatcher must start as Coroutine"

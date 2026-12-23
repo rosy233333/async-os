@@ -1,8 +1,7 @@
 use core::{
     alloc::Layout,
-    future::Future,
     mem::ManuallyDrop,
-    task::{Context, Poll, Waker},
+    task::{Context, Poll},
 };
 
 use alloc::{boxed::Box, sync::Arc};
@@ -552,18 +551,6 @@ impl libvsched2::UserData for UserDataImpl {
         let res = (vvar_base + offset) as *mut ();
         log::debug!("Returned from UserData::get_user_addr.");
         res
-    }
-}
-
-fn block_on<F: Future>(fut: F) -> F::Output {
-    let mut pinned_fut = Box::pin(fut);
-    loop {
-        if let Poll::Ready(output) = pinned_fut
-            .as_mut()
-            .poll(&mut Context::from_waker(&Waker::noop()))
-        {
-            return output;
-        }
     }
 }
 
