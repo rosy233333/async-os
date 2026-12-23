@@ -19,6 +19,8 @@ applies_to:
 >
 > **12/22 上游更新与组评审**：合作者 main `c3ac7fc` 已实现 C8，C8 记录报告 56 项主机测试、四核编译和单 hart QEMU 内核冒烟，无 `sched-api-*` tag。OS 已将 B-API 切到 C8，按 C8 重新生成 wrapper 并在 1/4 核完成 `coroutine_test`/`thread_test` 编译；C8 的 `ShadowTasks` 登记已移除初始 `ContextType::Trap` 检查，K 初始 `Coroutine` 的登记阻塞解除。trap/idle 组的 B1–B4 已按用户审阅意见转为 `reviewed`，C0 已批准；D-01、D-02（Q-015）、D-03、H-01 和 K 初始状态均已决定。**C8 B-API 同步已产生部分运行结果**：OS 初始化流已通过 `arch_boot::rust_entry`/`rust_entry_secondary` 的 `thread_exit` 进入 C8 调度器。A2/A3 和 trap/idle B1–B4/C0 已补入 C8-04/09/10 的无栈 K 现场、线程恢复和协程返回契约（**C8 增量已确认**）；O2/O3 已实现并完成 1/4 核编译，内核任务 pid 已对齐为 0；`SMP=1/4` 的 `coroutine_test` 已通过（`SMP=1` 日志确认定时器 trap 委派），`thread_test` 仍受 C9 idle 阻塞，B-RUN 未整体通过。主/副核的 `thread_exit` 已统一到 `arch_boot`；副核 `runtime::rust_main_secondary` 改为初始化后返回。
 
+> **12/23 退出与调度 API 计划**：用户要求核对原调度 API 的调度器接入，并指出 `executor::exit` 未适配调度器退出。审计发现低层 yield/block/exit 大多已接入，但 `executor::exit`、O3 子服务收尾和遗留 `IS_ASYNC` 系统调用分支仍绕过调度器；A8 已登记为草稿，未产生实施切片。内核 pid=0 的 `current_executor()` 已直接返回 `KERNEL_EXECUTOR`，记录见 [B4](../../analysis/os-adaptation/trap-idle/b4-validation.md)。A8 需要用户审阅后再补 B/C 并决定是否实现。
+
 > 本文只覆盖 **async-os 仓**为适配 vsched2 调度器重构所需的工作。vsched2 仓的修改仍由 [0003-scheduler-refactor](../../../../vsched2/doc/plans/0003-scheduler-refactor/README.md) 管理；两者分开计划、分开提交，通过接口契约和同步点协作。
 
 ## 背景与目标
@@ -86,6 +88,7 @@ applies_to:
 | [A3：trap 入口、K 与 handler](../../design/os-adaptation/a3-trap-k-handler.md) | trap 分类、K、handler、子服务任务 | decided（2026-12-22 组评审通过；Q-012 已关闭；C7 接口已核对） |
 | [A4：idle](../../design/os-adaptation/a4-idle.md) | idle 创建/登记/选择/中断 | decided（2026-12-22 组评审通过；Q-008 已关闭） |
 | [A7：测试与构建](../../design/os-adaptation/a7-test-build.md) | 测试分层、构建入口与验收边界 | decided（先覆盖内核） |
+| [A8：原调度 API 与退出收口](../../design/os-adaptation/a8-sched-api-integration.md) | 原调度 API 的调度器接入、`executor::exit`、服务任务收尾 | draft（2026-12-23；未评审，未排实施） |
 | [问题台账](../../questions.md) | 未决/有倾向的问题 | — |
 | [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) | vsched2 侧的接口/ABI 义务（唯一来源） | draft |
 | [async-os 现状分析](../../analysis/os-adaptation/current-state.md) | 旧实现与接入点（基线 `b3bd9c2`） | draft |
@@ -104,6 +107,7 @@ applies_to:
 | A5 | 用户态调度器、用户 vtable、`into_user`/`into_kernel` | `a5-user-scheduler-context.md` | 每进程一个用户 Scheduler；不替内核选进程 | A1、A2、A3 | 未开始 |
 | A6 | VVAR 接收队列、跨进程唤醒、进程生命周期 | `a6-receive-queue-ipc.md` | 布局/容量/失败语义/优先级/清理明确 | A1、A2、A5 | 未开始 |
 | A7 | 测试分层、构建入口、旧测试处置 | [测试与构建](../../design/os-adaptation/a7-test-build.md) | 每条设计有可执行验证；旧二进制有处置结论 | 构建随 A1，场景随各设计 | decided（2026-12-21 组评审通过；先覆盖内核） |
+| A8 | 原调度 API 接入、退出策略与子服务收尾 | [A8](../../design/os-adaptation/a8-sched-api-integration.md) | 现有绕过调度器的路径有处置；用户/内核退出语义分离 | A2、A3、A5 | draft（2026-12-23；未评审） |
 
 ### 各项约束摘要
 
@@ -165,6 +169,7 @@ applies_to:
 |---|---|---|
 | O0 重新生成 vDSO 绑定 | A1 | vsched2 固定 commit；O0/O1 的 C6 记录使用 `4f71a0d6`，C7 `5cad8c6` 与 C8 `c3ac7fc` 均已重生成并编译；正式 S0 仍需接口 tag |
 | O1 Task/状态/action/IRQ | A2 | O0 |
+| O1b 原调度 API 与退出收口 | A8 | O1、O3；用户退出语义还依赖 O5 |
 | O2 trap 入口与 per-CPU K | A3 | O0、O1 |
 | O3 handler/子服务任务 | A3 | O2 |
 | O4 idle 登记与选择 | A4 | O0、O1 |
