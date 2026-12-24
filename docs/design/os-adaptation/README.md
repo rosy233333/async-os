@@ -10,6 +10,8 @@
 
 > **12/23 原调度 API 收口**：用户指出 `executor::exit` 未适配调度器退出，并要求核对原调度 API。审计确认低层 yield/block/exit 多数已接入，但进程退出、O3 服务任务收尾和遗留 `IS_ASYNC` 分支仍绕过调度器；新增 [A8](a8-sched-api-integration.md)（draft），不改变 A2/A3 的已定规则。用户确认“trap 后退出的是子服务任务，原用户任务恢复”，据此 O1b-1 已实现；随后纯内核任务统一不登记 `signal_modules`，新增不自动发布的 `executor::new_kernel_task` 和启动期 `new_kernel_task_init`，handler/派发任务及 K/boot 已切换，旧 `new_ktask_init` 删除。退出接口是否统一见 Q-018；A8 的其余 B/C 和用户退出系统调用语义仍待补。
 
+> **12/24 任务类别与统一退出**：用户决定 `task=None` 子服务改用纯内核构造器，并采用显式 `TaskKind`/进程成员标记统一 OS 退出入口；纯内核只走调度器退出，进程内内核服务与 async-os 用户线程共享进程成员清理，用户线程特有动作只对用户线程执行。Q-018 关闭，A8 转为 `decided`；A8-O1b-3 待实现。`TID2TASK` 仅登记 async-os 用户线程；pid 是可变的 vspace 选择（C8 会设置 handler/K），不作为类别判据。
+
 ## 索引
 
 | 文档 | 回答什么 | 状态 | 依赖 | 相关计划步骤 |
@@ -22,7 +24,7 @@
 | `a5-user-scheduler-context.md` | 每进程用户 Scheduler、用户 vtable、`into_user`/`into_kernel` | 未开始（Q-003） | A1–A3 | A5、O5 |
 | `a6-receive-queue-ipc.md` | VVAR 接收队列、跨进程唤醒、进程生命周期 | 未开始 | A1、A2、A5 | A6、O6 |
 | [a7-test-build.md](a7-test-build.md) | 构建、模板 ABI、内核与后续联调验收 | decided（2026-12-21 组评审通过；Q-009、Q-014） | 构建随 A1，场景随各设计 | A7、O0–O7 |
-| [a8-sched-api-integration.md](a8-sched-api-integration.md) | 原调度 API 的调度器接入、退出策略与服务任务收尾 | draft（2026-12-23；O1b-1/O1b-2 已实现，Q-018 待决） | A2、A3、A5 | A8、O1b |
+| [a8-sched-api-integration.md](a8-sched-api-integration.md) | 原调度 API 的调度器接入、退出策略与服务任务收尾 | decided（O1b-1/O1b-2 已实现；Q-018 已决定，O1b-3 待实现；Q-016 未决） | A2、A3、A5 | A8、O1b |
 
 ## 阅读顺序
 
