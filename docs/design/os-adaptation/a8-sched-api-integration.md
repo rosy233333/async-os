@@ -15,6 +15,8 @@ applies_to:
 > 目标设计，不是现状。2026-12-23 用户要求核对“原调度 API（让出、阻塞、退出等）是否接入调度器 API”，并指出 `executor::exit` 未适配调度器退出。低层规则仍以 [A2](a2-task-state-action.md)、[A3](a3-trap-k-handler.md) 为准。
 >
 > **用户确认（2026-12-23）**：O3 处理完 trap 后退出的是子服务任务，原用户任务由 `complete_trap` 和现场写回恢复；`executor::exit` 作用于子服务任务是预期行为。纯内核任务不登记 `signal_modules`，并增加不自动发布的纯内核构造入口（Q-017，已实施）；退出接口是否能统一见 Q-018，尚未实施。
+>
+> **术语（2026-12-24）**：本文的“用户线程”指 async-os 中可返回用户态的内核级线程（带用户 trap 现场、可回到用户态的 kernel Task），不是 vsched2 用户调度器中的“用户任务”。
 
 ## 结论
 
@@ -67,12 +69,18 @@ Q-017 已实施：handler、派发任务改用 `executor::new_kernel_task`，不
 
 注意：当前退出策略的差异依据是是否登记 `signal_modules`/`TID2TASK`，而不只是地址空间。`task=None` 的 trap 子服务目标为 pid=0/内核地址空间，仍由 `KERNEL_EXECUTOR.new_ktask` 创建并登记 `signal_modules`（供 `executor::exit` 收尾）；纯内核 main/handler 不登记。
 
-也不能按 pid 判定任务类别：纯内核任务 pid=0，但 `task=None` 的进程内子服务同样 pid=0；进程内子服务和用户任务都可能 pid>0。pid 只标识地址空间/进程索引，不表达“纯内核 / 进程内内核服务 / 用户线程”的区别。
+也不能按 pid 判定任务类别：纯内核任务创建时 pid=0，但 `task=None` 的进程内子服务同样 pid=0；进程内子服务和 async-os 用户线程都可能 pid>0。更关键的是，C8 的 `TrapHandlers::wake` 会把每 CPU handler 的 pid 设为当前 vspace 的 pid，`ShadowTasks::begin` 也会设置 K 的 pid；handler 和 K 都不是进程成员（无 `signal_modules`/`TID2TASK`）。pid 是调度器选择的地址空间，不是任务成员身份，且会变化。
+
+按用户 2026-12-24 的目标（纯内核=无进程成员；pid=0 只有纯内核；进程成员共享清理）评估：
+
+1. “无进程成员关系=纯内核”可行，但“关联”必须按创建/生命周期上的进程成员关系定义，不能按当前 vspace/pid；否则 handler/K 会被误分类。K 还是影子任务，需作为影子特例排除。
+2. “pid=0 只有纯内核”可作为单向不变量实施：把 `task=None` 子服务改为纯内核构造，并禁止给 pid=0 登记进程信息。但纯内核 handler/K 的 pid 可被 C8 改为非 0，所以不能反过来由 pid>0 判定进程成员，也不能用 pid 判定类别。
+3. 进程内内核服务与 async-os 用户线程共享“进程成员清理”可行；但 leader、退出信号、`clear_child_tid`、TID 等用户线程特有动作应只对用户线程执行。`TID2TASK` 应保持只登记 async-os 用户线程；进程内服务用 `signal_modules`/显式进程成员标记表示归属，否则会被信号和 TID 查询当作用户线程。
 
 统一是可行的，但有两种做法：
 
-1. **按存在性清理（最小改动）**：把 `signal_modules` 查找改为可空，`TID2TASK` 和 `signal_modules` 只在存在时删除，`clear_child_tid` 跳过内核任务，最后调用 `exit_current`。纯内核任务和进程内服务即可调用同一个退出入口。
-2. **显式任务类别（推荐）**：为任务记录 `Kernel`/`ProcessKernel`/`UserThread` 等类别，由类别决定是否执行用户进程策略、是否清理哪些表。不能仅凭“`signal_modules`/`TID2TASK` 是否存在”推断用户策略，否则会把漏登记误判成内核任务，也难以为 A5 的用户任务表示保留边界。
+1. **按存在性清理（最小改动）**：把 `signal_modules` 查找改为可空，`TID2TASK` 和 `signal_modules` 只在存在时删除，`clear_child_tid` 跳过非用户线程，最后调用 `exit_current`。纯内核任务和进程内服务即可调用同一个退出入口。
+2. **显式任务类别/成员标记（推荐）**：为任务记录 `Kernel`/`ProcessKernel`/`UserThread`（或至少“是否进程成员”）类别，由类别决定是否执行用户退出清理、是否清理哪些表。不能仅凭当前 pid、`signal_modules`/`TID2TASK` 是否存在推断，否则会把漏登记或 C8 临时设置 pid 误判。
 
 当前 `TaskInner` 没有显式类别；`TID2TASK` 成员、legacy `utrap_frame`、`is_leader` 只能作为过渡判定。即使统一入口，[Q-016](../../questions.md) 的原 `Executor`/`PID2PC` 归属问题仍未解决。Q-018 记录此未决项；本切片不改变 `executor::exit` 对纯内核任务的调用限制。
 
