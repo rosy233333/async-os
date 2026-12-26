@@ -42,13 +42,15 @@ pub unsafe extern "C" fn trap_vector_base() {
         addi    a7, a7, -8
         bnez    a7, slow_path               // 判断 scause == 8 && a7 == 1024 （是系统调用，且为留给调度器陷入内核的系统调用号1024），若是则不需保存上下文直接跳转raw_trap_entry，否则先保存上下文再跳转 
 
-        j       {fast_path_entry}
+        // tail 可覆盖 t1：调度器专用 ecall 不恢复原现场。
+        tail    {fast_path_entry}
 
         slow_path: 
         LDR     a7, sp, 16                  // 恢复a7的值
         SAVE_REGS                           // 保存通用寄存器、sepc、sstatus、sp、fs0、fs1
         mv      a0, sp
-        j       {slow_path_entry}
+        // SAVE_REGS 已保存原 t1，tail 不改变 a0 中的现场指针。
+        tail    {slow_path_entry}
         ",
         trapframe_size = const core::mem::size_of::<TrapFrame>(),
         fast_path_entry = sym fast_path_entry,
