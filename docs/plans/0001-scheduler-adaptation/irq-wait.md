@@ -56,6 +56,24 @@ IRQ-2～4 作为一次一致性切换交付：不能让普通任务仍以零初�
 - 运行 `rustc --edition=2021 --test --cfg 'feature="irq"' modules/sync/src/wait_queue_host.rs -o target/wait-host && target/wait-host`，4/4 通过。使用真实异步等待代码和宿主锁、模拟时钟/闹钟，覆盖早到通知、重复 Pending、替换 Waker、取消后迟到回调、同 Waker 多闹钟及下一等待者。未验证硬件 IRQ、实际 SMP 竞争或同步线程运行。
 - `SMP=1/4`、`LOG=info` 的协程和线程镜像均构建通过。四核协程启动在 CPU 2 登记 idle 时被拒绝，退出码 0 不算通过。首次及后续 poll 的实际 SIE、旧 `IS_ASYNC`、用户态路径和线程等待均待验收。
 
+### 12/26 补测：等待竞争与 RV64 IRQ
+
+宿主测试追加通知与超时竞争、取消与已取出回调竞争（各 64 轮），以及同一 Waker 多等待的 FIFO、定向通知和广播。调试和优化构建均 7/7 通过。并发回调允许多个唤醒提示，检查完成或取消后不再转发。时钟和闹钟由测试线程控制，不测试硬件定时器。静态核对 `6023746` 的 `block_and_wake/waker.rs`：唤醒更新任务状态，必要时发布，不直接重入等待队列；不得将这一点推广到任意自定义 Waker。
+
+RV64 探针直接复用架构层 IRQ 函数，关闭局部中断源，验证调用者与子任务开/关四种组合、嵌套保存、恢复和再次加载。OpenSBI 在 `0x80200000` 进入 S 模式，串口输出 `IRQ PASS`。本机直接加载 ELF 会跳至低地址段 `0x10000`，需用裸镜像。探针不执行真实 `CurrentTask` 切换、`IS_ASYNC` 或调度器 poll。
+
+```sh
+set -e
+mkdir -p target
+for opt in 0 3; do
+    rustc --edition=2021 --test --cfg 'feature="irq"' -C opt-level=$opt modules/sync/src/wait_queue_host.rs -o target/wait-host-$opt
+    timeout 20 target/wait-host-$opt
+done
+rustc --edition=2021 --target riscv64gc-unknown-none-elf -O -C panic=abort -C link-arg=-Ttext=0x80200000 modules/kernel_guard/tests-rv64/irq_state.rs -o target/irq-probe
+rust-objcopy -O binary target/irq-probe target/irq-probe.bin
+timeout 15 qemu-system-riscv64 -machine virt -smp 1 -bios default -kernel target/irq-probe.bin -nographic
+```
+
 ## 共同回归门槛
 
 使用 `VSCHED2_DIR=../vsched2`，核对固定 SHA、SMP 与 CPU_NUM；分别以 `SMP=1/4` 构建、运行 `apps/coroutine_test` 和 `apps/thread_test`，带 `LOG=info` 核查所有核的 panic 与测试标记。另按上述步骤验证 IRQ、手动 poll 和等待交错，不将通用冒烟当作专项通过。`6023746` 拒绝 Coroutine idle，登记前移已阻断启动；待调度器兼容并更新固定版本后再验收，不绕过登记。既有栈断言和用户运行时未接入分别记账。
