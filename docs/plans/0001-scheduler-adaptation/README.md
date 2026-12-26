@@ -240,7 +240,7 @@ applies_to:
 
 ## 当前状态
 
-- 当前所在：阶段 C（实施切片），计划 `active`。12/26 B-API 改用同级 `../vsched2` 的 `6023746`（C9/C10）。**四核 `LOG=info` 协程镜像链接通过，仍复现栈回收断言，B-RUN 未通过**。调度器已提供 idle，OS 尚需通过 O4 登记每核 idle，再验证线程等待；栈回收问题单独跟踪。见 [B4](../../analysis/os-adaptation/trap-idle/b4-validation.md)。
+- 当前所在：阶段 C（实施切片），计划 `active`。12/26 O4 方案 B 已接入 OS 主/次核，单/四核协程和线程镜像编译通过。**固定的 `../vsched2` 版本 `6023746` 拒绝初始 Coroutine idle，单核启动在登记处停止，T06/B-RUN 未通过**。待调度器支持后复测登记、WFI、线程等待；此前复现的栈回收断言单独跟踪。见 [B4](../../analysis/os-adaptation/trap-idle/b4-validation.md)。
 - 前期进度：A1/A2/A3/A4/A7、B1–B4 和 O0/O1 的 [C0](kernel-task/c0-slices.md) 已通过评审；trap/idle 组的 B1–B4 已 `reviewed`，[C0](trap-idle/c0-slices.md) 已批准，Q-015 已关闭。C8 已解除 K 初始 `Coroutine` 检查，初始化通过 `thread_exit` 进入调度器；C8-04/09/10 的 A2/A3/B/C 设计增量已确认。O2/O3 已实现，内核任务 pid 已对齐为 0，C8 单/四核默认日志协程回归通过。A5/A6 本周只明确内核可见边界，完整用户运行时与 IPC 业务另排。
 - O0/O1 已交付：`scripts/gen-vdso.sh`/`scripts/vdso-gen`、wrapper 依赖锁 seed 与只校验的 `vdso/build.rs`；C6 `4f71a0d6` 下生成并核对 53 个导出、8 个 vtable、43 个函数；C7 `5cad8c6` 为 55/8/45，C8 `c3ac7fc` 为 57/8/47，两个 Cargo 根的 helper 来源和 VVAR 页面数一致；`coroutine_test`/`thread_test` 在 1/4 核完成编译。**未执行运行验收**；初始化任务通过 `thread_exit` 进入调度器的路径已存在，但 `Task::thread_stack`/栈交接、handler 和最终 trap 路径仍待实现/验证，详见 [B4](../../analysis/os-adaptation/kernel-task/b4-validation.md)。
 - **开工决定（2026-12-20）**：用户批准固定 SHA 作为 B-API、按实施组放行 A/B/C；本周不验收用户来源 trap，最小用户入口由用户负责。K 未完成时本核不运行用户任务作为已知限制，下一轮才讨论影子任务迁移。

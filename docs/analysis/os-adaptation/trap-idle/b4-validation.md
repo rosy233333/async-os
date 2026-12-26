@@ -147,6 +147,12 @@ OS `a181559` 已用 `tail` 修复入口跳转范围。当前固定同级 `../vsc
 - 三次均输出 `test passed!` 且退出码为 0，但三次均有其他核 panic，均不通过。第 1、2 次明确出现 `unreaped active stack`（`src/stack/handler.rs:162`）；第 3 次明确出现 `idle must be registered before scheduling`（`src/idle.rs:65`）。第 1 次另有串口交错，未按残缺文本归因。
 - 新增的 `reap_stacks()` 位于 idle 循环；`run_coroutine` 的 `poll` 返回后仍未直接回收。Trap 恢复到在途 `poll` 后连续选中带栈任务是待验证假设，未采集逐核栈移交序列。O4 仍需登记每核 idle，不能将缺少登记与栈断言视为同一原因。
 
+### 2026-12-26：O4 方案 B（OS 侧）
+
+使用 `VSCHED2_DIR=../vsched2`、`LOG=info`、`SMP=1/4` 分别 `make build A=apps/coroutine_test` 和 `make build A=apps/thread_test`，四组编译通过。单核协程镜像启动报 `register_idle_task rejected Ready/Coroutine idle on CPU 0`；QEMU 返回 0 仍判失败。`6023746` 的 `IdleTasks::register` 要求 Thread，`ready` 仅接受 Thread/Trap。未绕过登记，也未尝试用其余镜像验收等待。
+
+待调度器支持首次 Coroutine 后重建并复测：每核仅登记一次，首次 poll 保持关 IRQ，RISC-V 在 SIE=0 下 WFI、本地 timer 有效，唤醒后允许派发；检查 K 优先、idle 不入普通队列、Thread/Trap 恢复和线程等待。逐核检查 panic，不能只看退出码。
+
 已知未处理项：
 
 - 进程内服务注销时不再解包信号记录，但仍通过 `current_executor()` 查 `PID2PC`；原进程先删除该项时仍会失败，见 [Q-016](../../../questions.md)。

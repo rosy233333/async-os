@@ -20,7 +20,7 @@ applies_to:
 >
 > **12/22 C8 同步**：C8 `c3ac7fc` 已实现 `raw_kschedule`/`raw_uschedule`、栈池交接与普通 trap 入口；OS 初始化任务通过 `thread_exit` 进入调度器，但没有 K/handler/idle。C9 的 idle 入口仍未提供，A4/O4 仍未开始。
 >
-> **评审**：A4 已于 2026-12-22 通过组评审并标为 `decided`；C9 idle 入口仍未实现，本文是 O4 的实施输入。
+> **12/26 方案 B**：OS 创建 Ready/Coroutine 的 `KernelOnly` idle。`6023746` 已导出入口，但登记只接受 Thread，选择只允许 Thread/Trap；两处均需调度器侧支持首次 Coroutine。当前不能运行验收，不伪造 Thread 现场。
 
 ## 问题/目标/非目标
 
@@ -77,7 +77,7 @@ applies_to:
 
 idle 不要求独立内核栈。按[任务上下文](../../../../vsched2/doc/design/task-model/design.md#任务上下文)和 [coroutine-model.md](coroutine-model.md)：
 
-- async-os 只有 Future 创建入口，因此把 `idle_entry() -> !` 包进 `async move { idle_entry() }`，初始上下文为 `Coroutine`；如果系统使用同步入口创建，则初始上下文为 `Thread`（task-model 的默认）；两者都不持有独立栈，运行时使用调度器空栈；
+- OS 用 `new_kernel_task_irq_off` 将 `idle_entry() -> !` 包进 Future，初始为无栈 `Coroutine`。首次 poll 在调度器空栈上保持关中断；不调用首次 Thread 专用包装。同步让权保存为 Thread，恢复后返回原在途 poll，不重新 poll；
 - idle 被中断时保存为 `Trap` 上下文，栈所有权按“调度器 → 当前任务 → 上下文”转移给该上下文；只有“不活动空”的栈可回栈池，恢复前调度器不得复用/回收该栈；
 - 因此不会与调度器栈或 K 的栈争用，也不需要为 idle 分配独立内核栈；
 - 旧实现“用 init_task 作为等待上下文会覆盖栈/上下文”的问题，来自把 init 任务的栈当作等待上下文；协程化后由上下文所有权规则解决；
@@ -94,18 +94,18 @@ idle 不要求独立内核栈。按[任务上下文](../../../../vsched2/doc/des
 
 ### idle 入口
 
-入口是 `api::idle_entry() -> !`（`pub extern "C"`，vsched2 Q-074），内部是：
+入口是 `api::idle_entry() -> !`（`pub extern "C"`，vsched2 Q-074），C9 的 RISC-V 等待时序简化如下：
 
 ```text
 loop {
-    wfi
+    回收已离开的旧栈；登记睡眠并最终复查工作
+    有工作则撤销睡眠、同步让权，恢复后重新检查
+    无工作则在 SIE=0、局部定时源有效时 wfi
+    短暂开启 SIE 派发 pending IRQ，再关闭 SIE 并清除睡眠标志
 }
 ```
 
-- 入口不返回；不允许在 idle 入口里选择任务、修改状态或访问用户数据。
-- 进入 idle 前，调度器已确认没有可运行工作；入口本身不重复检查。
-- 中断唤醒后，硬件进入 trap 入口；若仍无工作，调度器恢复 idle 的 trap 上下文，从 `wfi` 继续。
-- 入口运行时必须开中断；否则 `wfi` 无法被时钟中断唤醒。
+- 入口不返回。睡眠登记、复查、让权和等待均由调度器执行；OS 不另写等待循环。
 
 ### 被中断的 idle
 
@@ -118,7 +118,7 @@ loop {
 
 - 没有就绪任务、接收队列也为空时，kschedule 选 idle；不主动 IPI。
 - 其它核完成任务/写入接收队列后，不通知 idle 核；目标核由下一次时钟中断唤醒，重新检查 K、内核任务、接收队列和用户进程。
-- 最后一次检查与 `wfi` 之间到达的通知不能丢失：依赖时钟中断和内存序，具体顺序由 vsched2 C9 和平台实现；OS 只保证 idle 入口在开中断下执行、栈/映射有效。
+- 最终检查之后新发布的工作依赖本核后续时钟事件；单靠复查不能唤醒已进入 WFI 的核。
 
 ## 规则与不变量
 
@@ -128,8 +128,8 @@ loop {
 - **I-04 选择顺序**：K `Ready` 优先；K `Blocked` 只选内核任务；无内核任务/无用户任务才选 idle。
 - **I-05 栈所有权**：idle 不要求独立内核栈；协程创建时复用调度器栈，被 trap 保存时当前栈所有权转移给 Trap 上下文；运行 idle 不清空/覆盖 K 的上下文。
 - **I-06 中断保存自身**：idle 的活动上下文保存在 idle 的 TCB（`StackCtx(Interrupt)`）；不写 K。
-- **I-07 开中断 WFI**：idle 入口在开中断下执行 `wfi`；IRQ state 初始为“开中断”，由 `run_task` 恢复。
-- **I-08 不退出**：idle 不调用退出/阻塞/让权 API；不参与 `dealloc`。
+- **I-07 关 SIE 等待**：首次 poll 不开 IRQ；保持本核 timer 源使能，调度器在 WFI 返回后短暂打开 SIE。
+- **I-08 不退出**：允许调度器内部同步让权回本核槽，不做业务阻塞、退出或 `dealloc`。
 - **I-09 删除等待上下文**：OS 不再创建 `SCHEDULER_WAIT_CONTEXT`；`new_handler` 删除后没有等待上下文任务。
 - **I-10 初始化顺序**：主核/次核都在开中断前完成 idle 创建和登记；未登记就进入调度视为初始化错误。
 - **I-11 CPU 归属**：`register_idle_task(cpu_id, task)` 绑定该 CPU；idle 不应迁移到其它 CPU；如果 OS 有 CPU 亲和性，设置 `cpu_set`。
@@ -141,8 +141,8 @@ loop {
 
 | 路径/时序 | OS | 调度器 |
 |---|---|---|
-| 主核初始化 | 创建 idle（协程 + `idle_entry`）、设置 pid/优先级/IRQ、`register_idle_task(cpu_id, idle)`；创建/登记 handler/K；开中断 | `kernel_init_main`；后续 `kschedule`/`run_task` |
-| 次核初始化 | 创建 idle 并登记；创建/登记 handler/K；开中断 | `kernel_init_secondary`；后续 `kschedule`/`run_task` |
+| 主核初始化 | 登记 K、handler、idle，再初始化派发任务 | `kernel_init_main`；后续 `kschedule`/`run_task` |
+| 次核初始化 | 登记本核 K、handler、idle | `kernel_init_secondary`；后续 `kschedule`/`run_task` |
 | 进入 idle | 无 | `kschedule` 选择、`run_task` 切换、`poll`/`idle_entry` 执行 `wfi` |
 | idle 被中断 | 第 1 步：trap 入口保存 idle 的 `StackCtx(Interrupt)` | `trap_entry` 状态/入队、handler、`kschedule`、`run_task` 恢复 |
 | 用户调度器空 | 用户运行时（A5）执行 `into_kernel` | `trap_entry(2,0)`、`kschedule` 选 idle |
@@ -152,16 +152,16 @@ loop {
 ### 主核初始化
 
 1. `[OS]` `executor::init`（`vdso::init`、vtable）→ `[OS]` `init_vsched2` → `[调度器]` `kernel_init_main`；
-2. `[OS]` 读取实际 `cpu_id = axhal::cpu::this_cpu_id()`（**不能假定主核为 0**），用不自动发布的纯内核构造入口 `executor::new_kernel_task` 传入 `async move { idle_entry() }`；不要求独立内核栈，且不登记 `signal_modules`；
-3. `[OS]` 设置 pid=0、优先级 `LOWEST_PRIORITY`、IRQ state 为开中断；不新增 `Idle` 种类；
+2. `[OS]` 登记 K、handler，读取实际 `cpu_id = axhal::cpu::this_cpu_id()`（**不能假定主核为 0**），用 `executor::new_kernel_task_irq_off` 包装 idle；
+3. `[OS]` pid=0、优先级 15、单核亲和掩码、IRQ state 为关中断；不新增 `Idle` 种类；
 4. `[OS]` `register_idle_task(cpu_id, idle)`；失败则 panic；
-5. `[OS]` 创建/登记 handler、K（A3）后，再开中断。
+5. `[OS]` 保留强引用，初始化全局派发任务，随后按启动流程开中断。
 
 ### 次核初始化
 
 1. `[OS]` `executor::init_secondary` → `[OS]` `init_vsched2_secondary` → `[调度器]` `kernel_init_secondary`；
-2. `[OS]` 读取本核实际 `cpu_id`，创建 idle 并 `register_idle_task(cpu_id, idle)`；
-3. `[OS]` 创建/登记本 CPU handler、K（A3）；
+2. `[OS]` 登记本 CPU 的 K、handler（A3）；
+3. `[OS]` 读取本核实际 `cpu_id`，创建并登记 idle，保留强引用；
 4. `[OS]` 开中断。
 
 ### 进入 idle
@@ -191,11 +191,11 @@ loop {
 | 项 | 旧 | 新 | 理由 |
 |---|---|---|---|
 | `SCHEDULER_WAIT_CONTEXT` | vsched2 初始化时用 `new_handler` 创建；OS 不管理 | 删除；OS 创建 per-CPU idle | 等待上下文会覆盖 init 栈/上下文；idle 用协程上下文和栈所有权规则 |
-| idle 创建 | 无 | OS 用 `executor::new_kernel_task` 包装 `async move { idle_entry() }`；不要求独立内核栈 | async-os 初始 `Coroutine`；不登记 `signal_modules`/`TID2TASK`；栈所有权随 trap 转移 |
+| idle 创建 | 无 | OS 用 `executor::new_kernel_task_irq_off` 包装 `idle_entry`；不要求独立内核栈 | async-os 初始 `Coroutine`；不登记 `signal_modules`/`TID2TASK`；栈所有权随 trap 转移 |
 | idle 登记 | 无 | `register_idle_task(cpu_id, task) -> bool` | 调度器保存 per-CPU 指针；只在内核设置 |
 | idle 入口 | 无 | `api::idle_entry() -> !`（`pub extern "C"`，内含 `wfi` 循环；Q-074） | 入口逻辑属于调度模块；OS 不重复实现 |
 | `Task` 种类 | 无 `Idle` | 不新增 `Idle` 变体；idle 是逻辑角色，由 `register_idle_task` 的 per-CPU 登记表达；`is_kernel=true`、pid=0、priority 最低 | 与 K 一样不依赖代码种类 |
-| 任务构造 | 只有协程构造 | 不新增线程构造器；普通函数入口包进 `async` 后交给 `executor::new_kernel_task` | 纯内核任务不登记进程信息；K/boot 用 `new_kernel_task_init` |
+| 任务构造 | 普通包装首次 poll 会开中断 | 新增显式关 IRQ 的协程构造路径，不新增线程构造器 | 纯内核任务不登记进程信息；K/boot 用 `new_kernel_task_init` |
 | trap 对 idle | 普通内核任务处理 | idle `Ready` 不入队、`TrapItem.task=None` | 避免 idle 进入就绪队列/被当作普通任务唤醒 |
 | 初始化顺序 | 只创建 init task | 主/次核在开中断前创建并登记 idle | 避免第一次无任务时没有 idle |
 
@@ -205,7 +205,7 @@ Q-008 已关闭，本节没有未决 Q；以下是实现风险。
 
 | 风险 | 内容 | 影响 |
 |---|---|---|
-| 1 | idle 入口在关中断下进入 WFI | CPU 永久睡眠；必须由 `run_task` 恢复 IRQ state |
+| 1 | 局部中断源关闭或 timer 未设置 | 不能保证 WFI 唤醒；区分局部使能与全局 SIE |
 | 2 | idle 迁移到其它 CPU | per-CPU 指针/栈错配；需要亲和性或调度器保证 |
 | 3 | 最后一次检查与 WFI 之间到达通知 | 依赖时钟中断；测试需要覆盖“刚进入 WFI 就来工作” |
 | 4 | idle 上下文持有的栈在恢复前被回收/复用 | 唤醒后 trap 无法恢复；必须遵守栈所有权规则 |

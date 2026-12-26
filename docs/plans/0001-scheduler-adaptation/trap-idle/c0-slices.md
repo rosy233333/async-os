@@ -17,7 +17,7 @@ applies_to:
 
 - A3/A4 已于 2026-12-22 通过组评审（`decided`）；B-API 已切至 C8 `c3ac7fc` 并完成 1/4 核编译，C9 尚未到达。
 - B1–B4 已于 2026-12-22 按用户审阅意见评审，本文件同日批准；Q-015 已关闭，采用保留请求槽 `TrapFrame` 副本并补内部写回接口的方案。K 的初始上下文已决定为 `Coroutine`，C8 的登记检查已解除。B/C 已补入 C8-04/09/10 的无栈 K 现场和线程/协程返回契约，**该 C8 增量已确认**。
-- **O2/O3 已实现并完成 1/4 核编译**，O4/idle 尚未开始。C8 的 `trap_entry` 已解除普通 trap 门禁，但仍要求 K/handler 已登记；内核任务 pid 已对齐为 0，`SMP=1/4` 的 `coroutine_test` 已运行通过（`SMP=1` 日志确认定时器 trap 委派），`thread_test` 仍受 C9 idle 阻塞，T05/B-RUN 未整体通过。
+- **O2/O3 已实现，O4 方案 B 已接入 OS，尚未运行验收**。固定版本 `6023746` 已有 C9 API，但拒绝初始 Coroutine idle。此前 C8 的协程回归不代表 O4 通过。
 - 每段实现必须先有通过的 B 文档和本 C0 条目；C9 到达后还需要按 A1 重新生成对应 wrapper，不混用旧生成物。
 
 ## C8 栈与返回的共同约束（O2/O3）
@@ -57,14 +57,14 @@ applies_to:
 
 | 项 | 内容 |
 |---|---|
-| 目标 | C9 到达后，每 CPU 创建/登记只在内核的 idle；异步包装 `idle_entry`；保证开中断 WFI、无任务选择、K 优先、主/次核初始化和 timer 唤醒 |
+| 目标 | 每 CPU 创建/登记只在内核的 idle；方案 B 以 Coroutine 包装 `idle_entry`，验证无任务选择、K 优先、主/次核初始化和 timer 唤醒 |
 | 覆盖差异 | L-01、L-02；A4 |
 | 前置 | C9 接口；C8/C9 可运行版本；O0/O1/A4、B1–B4 和本 C0；C9 后按 A1 重新生成对应 wrapper |
-| 接口影响 | 等 C9 提供 `api::idle_entry() -> !` 和 `register_idle_task(cpu_id, task) -> bool`；OS 侧创建/登记 per-CPU idle，不再创建 `SCHEDULER_WAIT_CONTEXT`；当前 C8 不存在这两个 API |
-| 实施范围（C9 后） | 主/次核创建 idle、使用实际 `cpu_id`、登记失败 panic；idle 的 Future 包装、pid=0/最低优先级/开中断；平台 timer 和 WFI 唤醒核对；启动顺序 |
+| 接口影响 | C9 已提供两个 API，但 `6023746` 仅接受初始 Thread；合作者负责放宽登记和选择。OS 新增未发布、首次 poll 保持关中断的纯内核构造路径，避免普通 `IrqWrapper` 提前开启 SIE，不改已有签名 |
+| 实施范围（C9 后） | 主/次核使用实际 `cpu_id` 登记 Ready/Coroutine，pid=0、最低优先级，失败 panic；调度器负责 SIE=0 WFI 和返回后派发，OS 保持每核 timer 有效 |
 | 不做 | 不在 C9 前实现或伪造 idle 入口；不为用户进程 idle；不改用户调度器；不把旧等待上下文当降级实现 |
-| 验证 | 当前不可编译/执行；C9 后按 B4 的 T06（主/次核登记、WFI、时钟唤醒、K Ready 优先、idle 不入队）验证 |
-| 完成标准 | C9 到达前不能标 O4 完成；到达后每 CPU 唯一 idle、只在内核、开中断 WFI 和每核 timer 验证通过 |
+| 验证 | 先单/四核编译；调度器兼容后按 B4 的 T06 验证主/次核登记、WFI、时钟唤醒、K Ready 优先和 idle 不入队 |
+| 完成标准 | 每 CPU 唯一 idle、只在内核、关 SIE 等待及每核 timer 唤醒验证通过，不能仅凭编译标记完成 |
 | 回退 | 回退 O4 代码；保留现有等待上下文删除状态，不为了跑通而重新引入旧等待容器；若 C9 不配套，停在未实现状态 |
 
 ## 实施顺序与停止条件
