@@ -69,6 +69,10 @@ Q-017 已实施：handler、派发任务改用 `executor::new_kernel_task`，不
 
 O3 根据请求所需的地址空间选择新服务的构造器。`task=None` 和有现场但目标为内核空间的请求均使用 `new_kernel_task`；后者仍需写回现场并调用 `complete_trap`。目标为用户空间时使用目标 `Executor::new_ktask`。这不改变被中断任务的类别。
 
+### IS_ASYNC 的局部兼容（选择一，待实施）
+
+`user_task_top` 按寄存器值选择的遗留分支绕过 `run_coroutine`。移除 `IrqWrapper` 时，只在此处显式保护单次手动 poll：关 IRQ 并保存调用者状态后切换身份，恢复子任务 IRQ，poll 返回立即关 IRQ 并保存子任务状态，Ready/Pending 均先恢复调用者身份再恢复其 IRQ。临时身份期间不得 await。见 [O1-IRQ](../../plans/0001-scheduler-adaptation/irq-wait.md)。该过渡不解决旧发布、抢占及生命周期问题，整体重做仍归 A5/O5。
+
 ## 任务类别与统一退出
 
 调度器层已经统一：所有任务最终都通过 `exit_current`/Future 返回退出；`executor::exit` 只是在调度器退出前执行 OS 清理。

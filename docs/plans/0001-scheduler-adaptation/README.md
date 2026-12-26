@@ -171,6 +171,8 @@ applies_to:
 |---|---|---|
 | O0 重新生成 vDSO 绑定 | A1 | vsched2 固定 commit；O0/O1 的 C6 记录使用 `4f71a0d6`，C7 `5cad8c6` 与 C8 `c3ac7fc` 均已重生成并编译；正式 S0 仍需接口 tag |
 | O1 Task/状态/action/IRQ | A2 | O0 |
+| [O1-IRQ 协程 IRQ 边界补正](irq-wait.md) | A2、A3、A4、A8 | O1；设计已确认，待实施。移除重复包装，旧 `IS_ASYNC` 只在手动 poll 处兼容；纳入 O4 回归 |
+| [O1-WQ OS 等待队列专项](irq-wait.md#o1-wqos-等待队列专项) | A2 | 本计划内独立步骤；可先复现，按 O1-IRQ 语义修复验证。覆盖重复 Pending、取消和超时，不能用 O4 通过替代 |
 | O1b 原调度 API 与退出收口 | A8 | O1、O3；O1b-1 至 O1b-3 已实现，O1b-4 部分回归；用户退出语义依赖 O5 |
 | O2 trap 入口与 per-CPU K | A3 | O0、O1 |
 | O3 handler/子服务任务 | A3 | O2 |

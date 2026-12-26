@@ -60,7 +60,7 @@ applies_to:
 | 目标 | 每 CPU 创建/登记只在内核的 idle；方案 B 以 Coroutine 包装 `idle_entry`，验证无任务选择、K 优先、主/次核初始化和 timer 唤醒 |
 | 覆盖差异 | L-01、L-02；A4 |
 | 前置 | C9 接口；C8/C9 可运行版本；O0/O1/A4、B1–B4 和本 C0；C9 后按 A1 重新生成对应 wrapper |
-| 接口影响 | C9 已提供两个 API，但 `6023746` 仅接受初始 Thread；合作者负责放宽登记和选择。OS 新增未发布、首次 poll 保持关中断的纯内核构造路径，避免普通 `IrqWrapper` 提前开启 SIE，不改已有签名 |
+| 接口影响 | C9 已提供两个 API，但 `6023746` 仅接受初始 Thread；合作者负责放宽登记和选择。[O1-IRQ](../irq-wait.md) 将移除 O4 临时关 IRQ 构造路径，改用 `new_kernel_task` 并在登记前设关 IRQ，按保存值恢复 |
 | 实施范围（C9 后） | 主/次核使用实际 `cpu_id` 登记 Ready/Coroutine，pid=0、最低优先级，失败 panic；调度器负责 SIE=0 WFI 和返回后派发，OS 保持每核 timer 有效 |
 | 不做 | 不在 C9 前实现或伪造 idle 入口；不为用户进程 idle；不改用户调度器；不把旧等待上下文当降级实现 |
 | 验证 | 先单/四核编译；调度器兼容后按 B4 的 T06 验证主/次核登记、WFI、时钟唤醒、K Ready 优先和 idle 不入队 |

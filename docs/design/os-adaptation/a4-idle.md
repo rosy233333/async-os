@@ -77,7 +77,7 @@ applies_to:
 
 idle 不要求独立内核栈。按[任务上下文](../../../../vsched2/doc/design/task-model/design.md#任务上下文)和 [coroutine-model.md](coroutine-model.md)：
 
-- OS 用 `new_kernel_task_irq_off` 将 `idle_entry() -> !` 包进 Future，初始为无栈 `Coroutine`。首次 poll 在调度器空栈上保持关中断；不调用首次 Thread 专用包装。同步让权保存为 Thread，恢复后返回原在途 poll，不重新 poll；
+- 按 [O1-IRQ](../../plans/0001-scheduler-adaptation/irq-wait.md)，OS 用 `new_kernel_task` 将 `idle_entry() -> !` 包进 Future，登记前显式设置关 IRQ，初始为无栈 `Coroutine`。首次 poll 在调度器空栈上保持关中断；不调用首次 Thread 专用包装。同步让权保存为 Thread，恢复后返回原在途 poll，不重新 poll；
 - idle 被中断时保存为 `Trap` 上下文，栈所有权按“调度器 → 当前任务 → 上下文”转移给该上下文；只有“不活动空”的栈可回栈池，恢复前调度器不得复用/回收该栈；
 - 因此不会与调度器栈或 K 的栈争用，也不需要为 idle 分配独立内核栈；
 - 旧实现“用 init_task 作为等待上下文会覆盖栈/上下文”的问题，来自把 init 任务的栈当作等待上下文；协程化后由上下文所有权规则解决；
@@ -152,7 +152,7 @@ loop {
 ### 主核初始化
 
 1. `[OS]` `executor::init`（`vdso::init`、vtable）→ `[OS]` `init_vsched2` → `[调度器]` `kernel_init_main`；
-2. `[OS]` 登记 K、handler，读取实际 `cpu_id = axhal::cpu::this_cpu_id()`（**不能假定主核为 0**），用 `executor::new_kernel_task_irq_off` 包装 idle；
+2. `[OS]` 登记 K、handler，读取实际 `cpu_id = axhal::cpu::this_cpu_id()`（**不能假定主核为 0**），用 `executor::new_kernel_task` 包装 idle；
 3. `[OS]` pid=0、优先级 15、单核亲和掩码、IRQ state 为关中断；不新增 `Idle` 种类；
 4. `[OS]` `register_idle_task(cpu_id, idle)`；失败则 panic；
 5. `[OS]` 保留强引用，初始化全局派发任务，随后按启动流程开中断。
@@ -191,11 +191,11 @@ loop {
 | 项 | 旧 | 新 | 理由 |
 |---|---|---|---|
 | `SCHEDULER_WAIT_CONTEXT` | vsched2 初始化时用 `new_handler` 创建；OS 不管理 | 删除；OS 创建 per-CPU idle | 等待上下文会覆盖 init 栈/上下文；idle 用协程上下文和栈所有权规则 |
-| idle 创建 | 无 | OS 用 `executor::new_kernel_task_irq_off` 包装 `idle_entry`；不要求独立内核栈 | async-os 初始 `Coroutine`；不登记 `signal_modules`/`TID2TASK`；栈所有权随 trap 转移 |
+| idle 创建 | O4 过渡实现使用 `executor::new_kernel_task_irq_off` | OS 用 `executor::new_kernel_task` 包装 `idle_entry`；不要求独立内核栈 | async-os 初始 `Coroutine`；不登记 `signal_modules`/`TID2TASK`；栈所有权随 trap 转移 |
 | idle 登记 | 无 | `register_idle_task(cpu_id, task) -> bool` | 调度器保存 per-CPU 指针；只在内核设置 |
 | idle 入口 | 无 | `api::idle_entry() -> !`（`pub extern "C"`，内含 `wfi` 循环；Q-074） | 入口逻辑属于调度模块；OS 不重复实现 |
 | `Task` 种类 | 无 `Idle` | 不新增 `Idle` 变体；idle 是逻辑角色，由 `register_idle_task` 的 per-CPU 登记表达；`is_kernel=true`、pid=0、priority 最低 | 与 K 一样不依赖代码种类 |
-| 任务构造 | 普通包装首次 poll 会开中断 | 新增显式关 IRQ 的协程构造路径，不新增线程构造器 | 纯内核任务不登记进程信息；K/boot 用 `new_kernel_task_init` |
+| 任务构造 | 普通包装首次 poll 会开中断 | O1-IRQ 同步移除包装和临时构造接口，按任务保存值恢复 | 纯内核任务不登记进程信息；K/boot 用 `new_kernel_task_init` |
 | trap 对 idle | 普通内核任务处理 | idle `Ready` 不入队、`TrapItem.task=None` | 避免 idle 进入就绪队列/被当作普通任务唤醒 |
 | 初始化顺序 | 只创建 init task | 主/次核在开中断前创建并登记 idle | 避免第一次无任务时没有 idle |
 
