@@ -161,7 +161,7 @@ OS 不直接调用 `set_state`/`set_action` 完成让权、阻塞或唤醒；只
 - **I-15 K 现场与栈解耦**：K 的完整 trap 现场独立于任何内核栈；K 不从调度器取栈，`thread_stack()` 不用于 K，恢复以当前内核调度栈为载体。内核任务被 trap 时仍保留其原执行栈，不能套用 K 的无栈现场规则。
 - **I-16 线程恢复与协程返回**：`restore_thread_context` 不提前开中断；线程返回包装（以及未来初始 Thread 的启动包装）在真实任务栈上调用 `resume_current_thread()`。协程内调用线程 API 后，恢复和返回都在原在途 `poll` 中完成；**线程上下文恢复后要求 `context_type` 回到 `Coroutine`**（OS 消费临时 Thread `StackCtx` 后满足），C8 在 `poll` 返回后检查。活动栈所有权归调度器栈池，OS 的 `poll` 在返回 `Poll` 前不得换栈或释放它。
 
-- **I-17 协程 IRQ 边界（已决定，待实施）**：首次与后续 poll 均由调度器恢复 `TaskInner.irq_state`，返回即关 IRQ 并保存实际状态。移除任务级 `IrqWrapper`，不移除叶子 Future 局部保护。普通内核任务及进程内服务初始开，handler、idle、boot、K 初始关，用户线程暂不变。合法状态由架构层提供，不把布尔值当掩码。旧手动 poll 见 [A8](a8-sched-api-integration.md)；[O1-IRQ 与独立 O1-WQ](../../plans/0001-scheduler-adaptation/irq-wait.md) 分别验收任务边界和等待登记。
+- **I-17 协程 IRQ 边界（已实施，待运行验收）**：首次与后续 poll 均由调度器恢复 `TaskInner.irq_state`，返回即关 IRQ 并保存实际状态。移除任务级 `IrqWrapper`，保留局部保护；异步等待只跨 Pending 保存登记，不持有 IRQ guard。普通内核任务及进程内服务初始开，handler、idle、boot、K 初始关，用户线程暂不变。合法状态由架构层提供，不把布尔值当掩码。旧手动 poll 见 [A8](a8-sched-api-integration.md)；[O1-IRQ 与独立 O1-WQ](../../plans/0001-scheduler-adaptation/irq-wait.md) 分别验收任务边界和等待登记。
 
 ## 路径/时序（调度器实现，OS 只需提供原语）
 

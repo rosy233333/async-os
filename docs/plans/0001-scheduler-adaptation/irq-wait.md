@@ -1,6 +1,6 @@
 # O1 补正：协程中断状态和 OS 等待队列
 
-2026-12-26，属于 [0001](README.md) 的两个独立实施步骤。O1-IRQ 设计已确认，O1-WQ 已纳入本期，具体接口待专项评审。以下是计划，不是已完成的修复。基线：OS `5efed3d`、vsched2 `6023746`。
+2026-12-26，属于 [0001](README.md) 的两个独立实施步骤。O1-IRQ 和 O1-WQ 异步路径已实施，真实 OS 运行验收受 Coroutine idle 登记阻塞。基线：OS `de0b493`、vsched2 `6023746`。
 
 ## O1-IRQ：任务级 poll 只有一个 IRQ 状态来源
 
@@ -25,17 +25,19 @@ IRQ-2～4 作为一次一致性切换交付：不能让普通任务仍以零初�
 
 ## O1-WQ：OS 等待队列专项
 
-独立于 O4/idle 和调度器栈回收问题。先针对 OS `modules/sync/src/wait_queue.rs` 复现；不修改 vsched2，不在 OS 队列内直接改任务状态或自行 push。以下为静态分析，尚未做运行验证。
+独立于 O4/idle 和调度器栈回收问题。不修改 vsched2，不在 OS 队列内直接改任务状态或自行 push。WQ-1 描述修改前的静态风险，未在旧版 OS 动态复现。
 
 ### WQ-1：复现与归因
 
 1. **重复 Pending**：非 `thread-api` 的 `WaitUntilFuture` 和 `WaitTimeoutUntilFuture` 每次条件为假都会重写 `_irq_state`（约 282、405 行）。从开 IRQ 起，首次保存开并关 IRQ，返回 Pending；被唤醒但条件仍假，再次保存的可能是关，覆盖最初的开。最终 Ready 只能恢复关。旧包装也可能保留关状态，不能把问题归因于删除包装。
-2. **保护配对**：`NoPreemptIrqSave` 同时调用抢占回调。重复 acquire 后只 release 一次不平衡；`modules/taskctx/src/lib.rs` 当前回调为空，不能声称已经发生抢占计数泄漏。应验证调用配对及启用真实计数后的基线，不以当前空实现掩盖风险。
+2. **保护配对**：当前调度器不根据抢占计数决定抢占，`modules/taskctx/src/lib.rs` 的抢占回调为空。检查局部保护配对与实际 IRQ 恢复，不以抢占计数判断调度行为。
 3. **等待节点身份**：四种等待 Future 都可能在后续 poll 新建 `Arc<WaitWakerNode>`；`WaitTaskList::remove` 按节点移除，不按 `will_wake`。通知已摘除旧节点时无需再删；超时、无关唤醒或取消时新节点不能代替旧节点。检查残留节点是否吞掉下一次 `notify_one`，并区分条件等待与只靠 `_flag` 判断第二次 poll 的无条件等待。
 4. **闹钟与取消**：重复登记可能留下多个 alarm；`modules/task_api/src/timers.rs` 按 `will_wake` 取消，不能唯一标识同一任务的不同等待。核对超时、条件满足、通知先摘除、取消和回调已取出五种顺序。不能假定 Drop 一定运行在原任务或原核，禁止从任意 Drop 直接恢复保存的本地 IRQ。
 5. **上层寿命**：`modules/aos_api/src/task.rs::wait_queue_wait` 每次创建临时 Future、只 poll 一次，并按 `now + dur` 重算截止时间。Pending 后不能依赖临时对象保留登记。当前未找到仓内有效直接调用者；先核对导出与实际消费者，单独验证跨调用超时不被不断延后。
 
 ### WQ-2：修复边界与接口评审
+
+已确认迁移 `aos_api::wait_queue_wait(wq, cx, condition, timeout) -> Poll<bool>` 到 `async fn wait_queue_wait(wq, condition, timeout) -> bool`。调用方改为 `.await`，手动 poll 则必须固定并保留同一 Future 至完成或取消；首次 poll 计算一次截止时间。仓内未发现有效直接调用者。回退时同步回退调用方，不可让临时 Future 在 Pending 后立即撤销登记。
 
 - 优先评估每次 poll 内完成局部 acquire/release，显式保留等待登记而不是跨 Pending 持有 CPU 局部保护。必须先证明在释放保护至调度器消费 Pending 的窗口内早到唤醒不会丢失；保留“检查→登记→再检查”和通知已摘除分支。若仍需跨 Pending，必须证明首次状态只保存一次、所有完成/取消路径能由正确执行者配对释放。仅改为 `Option::get_or_insert` 不足以解决取消和节点问题。
 - 同一次等待至多一个有效节点、一个有效闹钟、一个绝对截止时间；保存实际节点，处理 Waker 变化、重复 poll、并发摘除及幂等清理。区分通知、超时、无关重轮询和取消，不误删同任务其他等待。不得持队列锁跨 Pending。
@@ -46,6 +48,13 @@ IRQ-2～4 作为一次一致性切换交付：不能让普通任务仍以零初�
 - 覆盖 `wait`、`wait_until`、`wait_timeout`、`wait_timeout_until`。非线程路径从开/关两种状态进入，至少两次 Pending 后条件满足或超时；检查最终 IRQ 等于进入值，保护配对，节点/闹钟回到基线。`thread-api` 同步路径另做对照，不能替代异步测试。
 - 覆盖登记前后通知、二次检查转真、无关唤醒、Waker 变化、Pending 后取消、同一 Waker 多等待、超时与通知竞争。核对下一等待者仍能被唤醒、不会重复入队、截止时间不漂移。单核强制交错，四核验证并发；取消后允许已在途回调到达，但不能再次完成已取消等待。
 - 在本计划验证记录中列明各场景的 feature、核数、实际执行路径、失败前后证据及未覆盖项。未通过时仅回退 WQ 修改，不恢复任务级双重 IRQ 管理。
+
+## 实施与验证记录
+
+- 异步路径用 `wait_queue/registration.rs` 的私有 FIFO 和按 Arc 身份绑定的登记。条件等待在登记前后检查，通知摘除后条件仍假则重新排队；无条件等待不因无关重轮询完成。每个超时登记有独立代理 Waker，转发目标随 poll 更新；完成或取消时清空目标并取消闹钟。线程阻塞分支沿用原实现。
+- `SpinNoIrq` 只保护局部操作，不跨 Pending。`vsched2/src/task_state.rs` 的 Running 唤醒记录 Yield，finish(Pending) 同锁消费；先阻塞则由唤醒发布。当前通知在锁内转发非拥有型调度器 Waker，要求回调不同步重入该队列；宿主测试不证明任意重入 Waker 安全。
+- 运行 `rustc --edition=2021 --test --cfg 'feature="irq"' modules/sync/src/wait_queue_host.rs -o target/wait-host && target/wait-host`，4/4 通过。使用真实异步等待代码和宿主锁、模拟时钟/闹钟，覆盖早到通知、重复 Pending、替换 Waker、取消后迟到回调、同 Waker 多闹钟及下一等待者。未验证硬件 IRQ、实际 SMP 竞争或同步线程运行。
+- `SMP=1/4`、`LOG=info` 的协程和线程镜像均构建通过。四核协程启动在 CPU 2 登记 idle 时被拒绝，退出码 0 不算通过。首次及后续 poll 的实际 SIE、旧 `IS_ASYNC`、用户态路径和线程等待均待验收。
 
 ## 共同回归门槛
 
