@@ -117,3 +117,95 @@ fn cancellation_preserves_next_waiter() {
     q.notify_all();
     ALARMS.with_borrow(|v| assert!(v.is_empty()));
 }
+
+// Simulate expire_one removing the event before dispatching its callback.
+fn take_alarm() -> Waker {
+    ALARMS.with_borrow_mut(|events| {
+        assert_eq!(events.len(), 1);
+        let (deadline, alarm) = events.pop().unwrap();
+        NOW.set(deadline);
+        alarm
+    })
+}
+
+#[test]
+fn notify_and_expiry_race() {
+    let q = WaitQueue::new();
+    for deadline in 1..=64 {
+        let count = Arc::new(Counter::default());
+        let w = count.clone().into();
+        let mut f = q.wait_timeout(deadline);
+        assert!(poll(&mut f, &w).is_pending());
+        let alarm = take_alarm();
+        let start = std::sync::Barrier::new(3);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                start.wait();
+                alarm.wake_by_ref();
+            });
+            s.spawn(|| {
+                start.wait();
+                q.notify_one();
+            });
+            start.wait();
+            while count.0.load(SeqCst) == 0 {
+                std::thread::yield_now();
+            }
+            assert_eq!(poll(&mut f, &w), Poll::Ready(true));
+        });
+        let wakes = count.0.load(SeqCst);
+        assert!((1..=2).contains(&wakes));
+        alarm.wake();
+        assert_eq!(count.0.load(SeqCst), wakes);
+        assert!(!q.notify_one());
+    }
+}
+
+#[test]
+fn cancellation_races_extracted_callback() {
+    let q = WaitQueue::new();
+    for deadline in 1..=64 {
+        let count = Arc::new(Counter::default());
+        let w = count.clone().into();
+        let mut f = q.wait_timeout_until(deadline, || false);
+        assert!(poll(&mut f, &w).is_pending());
+        let alarm = take_alarm();
+        let start = std::sync::Barrier::new(2);
+        let after_drop = std::thread::scope(|s| {
+            s.spawn(|| {
+                start.wait();
+                alarm.wake_by_ref();
+            });
+            start.wait();
+            drop(f);
+            count.0.load(SeqCst)
+        });
+        alarm.wake();
+        assert_eq!(count.0.load(SeqCst), after_drop);
+        assert!(!q.notify_one());
+    }
+}
+
+#[test]
+fn shared_waker_fifo_and_broadcast() {
+    let q = WaitQueue::new();
+    let w = Arc::new(Counter::default()).into();
+    let mut waits: Vec<_> = (0..4).map(|_| q.wait_timeout(10)).collect();
+    for f in &mut waits {
+        assert!(poll(f, &w).is_pending());
+    }
+    assert!(poll(&mut waits[0], &w).is_pending());
+    drop(waits.remove(1));
+    assert!(q.notify_task(&w));
+    assert_eq!(poll(&mut waits[0], &w), Poll::Ready(false));
+    for f in &mut waits[1..] {
+        assert!(poll(f, &w).is_pending());
+    }
+    ALARMS.with_borrow(|v| assert_eq!(v.len(), 2));
+    q.notify_all();
+    for f in &mut waits[1..] {
+        assert_eq!(poll(f, &w), Poll::Ready(false));
+    }
+    ALARMS.with_borrow(|v| assert!(v.is_empty()));
+    assert!(!q.notify_one());
+}
