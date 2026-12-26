@@ -1,8 +1,6 @@
 
 use core::{
-    future::Future, 
-    pin::Pin, 
-    task::{Context, Poll},
+    future::Future,
     ops::Deref,
     time::Duration
 };
@@ -83,20 +81,20 @@ pub fn wait_queue_wake(wq: &WaitQueueHandle, count: u32) {
     }
 }
 
-pub fn wait_queue_wait(
+/// Await one registration; keep this future alive across all retries.
+pub async fn wait_queue_wait(
     wq: &WaitQueueHandle,
-    cx: &mut Context<'_>, 
     until_condition: impl Fn() -> bool + Unpin,
     timeout: Option<Duration>,
-) -> Poll<bool> {
+) -> bool {
     #[cfg(feature = "irq")]
     if let Some(dur) = timeout {
         let deadline = axhal::time::current_time() + dur;
-        return Pin::new(&mut wq.0.wait_timeout_until(deadline, until_condition)).poll(cx);
+        return wq.0.wait_timeout_until(deadline, until_condition).await;
     }
     if timeout.is_some() {
         axlog::warn!("wait_queue_wait: the `timeout` argument is ignored without the `irq` feature");
     }
-    Pin::new(&mut wq.0.wait_until(until_condition)).poll(cx).map(|_| false)
+    wq.0.wait_until(until_condition).await;
+    false
 }
-
