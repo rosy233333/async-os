@@ -143,6 +143,10 @@ pub async fn user_task_top() -> isize {
                             .new_ktask(format!("syscall {}", tf.regs.a7), fut)
                             .await;
                         debug!("new ktask about syscall {}", ktask.id_name());
+                        // 旧 IS_ASYNC 绕过 run_coroutine，仅在这里补齐单次 poll 的 IRQ 边界。
+                        use kernel_guard::{BaseGuard, IrqSave};
+                        let caller = curr.clone();
+                        let caller_irq = IrqSave::acquire();
                         unsafe {
                             CurrentTask::clean_current();
                             CurrentTask::init_current(ktask.clone());
@@ -150,7 +154,10 @@ pub async fn user_task_top() -> isize {
                         let waker = current_task().waker();
                         let mut cx = core::task::Context::from_waker(&waker);
                         /************************************************************/
-                        let res = if let Poll::Ready(res) = ktask.get_fut().as_mut().poll(&mut cx) {
+                        IrqSave::release(ktask.irq_state());
+                        let result = ktask.get_fut().as_mut().poll(&mut cx);
+                        ktask.set_irq_state(IrqSave::acquire());
+                        let res = if let Poll::Ready(res) = result {
                             CurrentTask::clean_current();
                             res
                         } else {
@@ -164,8 +171,9 @@ pub async fn user_task_top() -> isize {
                         };
                         /************************************************************/
                         unsafe {
-                            CurrentTask::init_current(curr.clone());
+                            CurrentTask::init_current(caller);
                         }
+                        IrqSave::release(caller_irq);
                         res
                     };
                     // 判断任务是否退出

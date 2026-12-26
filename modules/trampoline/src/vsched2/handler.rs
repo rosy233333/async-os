@@ -21,10 +21,9 @@ pub(crate) fn init_current_cpu() {
         "trap handler already registered on CPU {cpu}"
     );
 
-    // C7 入口是同步循环；C7/C8 接受由 Future 包装的同步函数。名称为 trap_handler
-    // 时 TaskInner::new 使用关中断的 IrqWrapper；调用前也显式关中断，避免只依赖名称。
+    // 由调度器在首次 poll 前恢复 IRQ；入口只检查，不掩盖错误的初始状态。
     let future = Box::pin(async move {
-        axhal::arch::disable_irqs();
+        assert!(!axhal::arch::irqs_enabled());
         libvsched2::trap_handler(core::ptr::null());
         0
     });
@@ -40,7 +39,7 @@ pub(crate) fn init_current_cpu() {
         policy: SchedPolicy::SCHED_FIFO,
         priority: 0,
     });
-    task.set_irq_state(0);
+    task.set_initial_irq(false);
 
     let ptr = Arc::into_raw(task) as *mut ();
     assert!(

@@ -7,8 +7,8 @@ use taskctx::{SchedPolicy, SchedStatus};
 pub(crate) fn init_current_cpu() {
     let cpu = axhal::cpu::this_cpu_id();
     assert!(cpu < axconfig::SMP);
-    let task = executor::new_kernel_task_irq_off(
-        async move {
+    let task = executor::new_kernel_task(
+        || async move {
             assert_eq!(axhal::cpu::this_cpu_id(), cpu);
             assert!(!axhal::arch::irqs_enabled());
             libvsched2::idle_entry()
@@ -21,7 +21,7 @@ pub(crate) fn init_current_cpu() {
     });
     // 登记前同步 OS 亲和性元数据；实际选择权由调度器的每核槽保证。
     task.cpu_set.store(1u64 << cpu, Ordering::Release);
-    task.set_irq_state(0);
+    task.set_initial_irq(false);
     assert!(
         libvsched2::register_idle_task(cpu, Arc::as_ptr(&task) as *mut ()),
         "register_idle_task rejected Ready/Coroutine idle on CPU {cpu}"

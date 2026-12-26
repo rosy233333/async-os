@@ -55,6 +55,10 @@
 
 mod arch;
 
+/// Initial task IRQ state in the same representation as `IrqSave::acquire`.
+#[cfg(target_os = "none")]
+pub use arch::initial_irq_state;
+
 /// Low-level interfaces that must be implemented by the crate user.
 #[crate_interface::def_interface]
 pub trait KernelGuardIf {

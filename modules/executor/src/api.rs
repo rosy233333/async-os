@@ -81,18 +81,6 @@ where
     )))
 }
 
-/// 与 `new_kernel_task` 一样不发布；首次 poll 不主动开 IRQ，供 idle 使用。
-pub fn new_kernel_task_irq_off(fut: impl Future<Output = isize> + 'static, name: String) -> TaskRef {
-    Arc::new(Task::new(TaskInner::new_with_initial_irq(
-        name,
-        KERNEL_EXECUTOR_ID,
-        Arc::new(SpinNoIrq::new(Scheduler::new())),
-        0,
-        Box::pin(fut),
-        false,
-    )))
-}
-
 /// 创建一个不自动发布的启动期纯内核任务。
 ///
 /// 与 [`new_kernel_task`] 相同，不登记 `signal_modules`/`TID2TASK`；额外的区别是
@@ -104,6 +92,7 @@ where
     T: Future<Output = isize> + 'static,
 {
     let task = new_kernel_task(f, name);
+    task.set_initial_irq(false);
     task.set_page_table_token(*KERNEL_PAGE_TABLE_TOKEN);
     task.set_state(TaskState::Running);
     task

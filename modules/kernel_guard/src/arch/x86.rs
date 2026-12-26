@@ -3,6 +3,10 @@ use core::arch::asm;
 /// Interrupt Enable Flag (IF)
 const IF_BIT: usize = 1 << 9;
 
+pub fn initial_irq_state(enabled: bool) -> usize {
+    if enabled { IF_BIT } else { 0 }
+}
+
 #[inline]
 pub fn local_irq_save_and_disable() -> usize {
     let flags: usize;
