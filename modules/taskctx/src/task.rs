@@ -334,6 +334,21 @@ impl TaskInner {
         page_table_token: usize,
         fut: Pin<Box<dyn Future<Output = isize> + 'static>>,
     ) -> Self {
+        let enable_on_poll = name != "trap_handler";
+        Self::new_with_initial_irq(
+            name, process_id, scheduler, page_table_token, fut, enable_on_poll,
+        )
+    }
+
+    /// `false` 保持调度器恢复的关中断状态，不在首次 poll 前打开 IRQ。
+    pub fn new_with_initial_irq(
+        name: String,
+        process_id: u64,
+        scheduler: Arc<SpinNoIrq<Scheduler>>,
+        page_table_token: usize,
+        fut: Pin<Box<dyn Future<Output = isize> + 'static>>,
+        enable_on_poll: bool,
+    ) -> Self {
         let is_init = &name == "main";
         let is_handler = &name == "trap_handler";
         let priority = if is_handler { 0 } else { 1 };
@@ -343,11 +358,7 @@ impl TaskInner {
             name: UnsafeCell::new(name),
             is_init,
             exit_code: AtomicIsize::new(0),
-            fut: if is_handler {
-                UnsafeCell::new(Box::pin(IrqWrapper::new(fut, false)))
-            } else {
-                UnsafeCell::new(Box::pin(IrqWrapper::new(fut, true)))
-            }, // trap_handler不要开中断，正常的任务需要开中断
+            fut: UnsafeCell::new(Box::pin(IrqWrapper::new(fut, enable_on_poll))),
             utrap_frame: UnsafeCell::new(None),
             wait_wakers: UnsafeCell::new(VecDeque::new()),
             scheduler: SpinNoIrq::new(scheduler),

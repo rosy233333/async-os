@@ -18,6 +18,7 @@ use vdso::VVAR;
 
 // mod stack;
 mod handler;
+mod idle;
 mod service;
 mod shadow;
 pub mod task;
@@ -573,6 +574,7 @@ pub(crate) fn init_vsched2() {
     );
     shadow::init_current_cpu();
     handler::init_current_cpu();
+    idle::init_current_cpu();
     service::init_primary();
 }
 
@@ -586,4 +588,5 @@ pub(crate) fn init_vsched2_secondary() {
     );
     shadow::init_current_cpu();
     handler::init_current_cpu();
+    idle::init_current_cpu();
 }
