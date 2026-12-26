@@ -195,7 +195,16 @@ pub struct SchedStatus {
     pub priority: usize,
 }
 
+/// OS 成员身份在构造时确定，不随调度器切换 vspace 改变。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TaskKind {
+    KernelOnly,
+    ProcessKernel,
+    UserThread,
+}
+
 pub struct TaskInner {
+    kind: TaskKind,
     fut: UnsafeCell<Pin<Box<dyn Future<Output = isize> + 'static>>>,
     utrap_frame: UnsafeCell<Option<Box<TrapFrame>>>,
 
@@ -300,6 +309,24 @@ impl Future for IrqWrapper {
 }
 
 impl TaskInner {
+    pub fn kind(&self) -> TaskKind {
+        self.kind
+    }
+
+    /// 由目标 Executor 在发布前登记进程信号记录。
+    pub fn new_process_kernel(
+        name: String,
+        process_id: u64,
+        scheduler: Arc<SpinNoIrq<Scheduler>>,
+        page_table_token: usize,
+        fut: Pin<Box<dyn Future<Output = isize> + 'static>>,
+    ) -> Self {
+        assert_ne!(process_id, 0, "process service requires a user Executor");
+        let mut task = Self::new(name, process_id, scheduler, page_table_token, fut);
+        task.kind = TaskKind::ProcessKernel;
+        task
+    }
+
     pub fn new(
         name: String,
         process_id: u64,
@@ -311,6 +338,7 @@ impl TaskInner {
         let is_handler = &name == "trap_handler";
         let priority = if is_handler { 0 } else { 1 };
         let t = Self {
+            kind: TaskKind::KernelOnly,
             id: TaskId::new(),
             name: UnsafeCell::new(name),
             is_init,
@@ -360,6 +388,7 @@ impl TaskInner {
     ) -> Self {
         let is_init = &name == "main";
         let t = Self {
+            kind: TaskKind::UserThread,
             id: TaskId::new(),
             name: UnsafeCell::new(name),
             is_init,

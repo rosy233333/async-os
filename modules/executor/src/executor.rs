@@ -996,7 +996,7 @@ impl Executor {
         // let scheduler = KERNEL_SCHEDULER.clone();
         let scheduler = Arc::new(SpinNoIrq::new(Scheduler::new()));
         let page_table_token = self.memory_set.lock().await.page_table_token();
-        let ktask = Arc::new(Task::new(TaskInner::new(
+        let ktask = Arc::new(Task::new(TaskInner::new_process_kernel(
             name,
             self.pid,
             scheduler,

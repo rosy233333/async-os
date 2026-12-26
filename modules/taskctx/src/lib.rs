@@ -24,7 +24,7 @@ pub type TaskRef = Arc<Task>;
 pub use kstack::*;
 use log::warn;
 pub use scheduler::BaseScheduler;
-pub use task::{SchedPolicy, SchedStatus, TaskId, TaskInner, TaskState};
+pub use task::{SchedPolicy, SchedStatus, TaskId, TaskInner, TaskKind, TaskState};
 pub use waker::waker_from_task;
 
 // #[cfg(any(feature = "thread-api", feature = "preempt"))]

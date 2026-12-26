@@ -10,7 +10,7 @@ use core::{
 };
 
 use alloc::{boxed::Box, format, sync::Arc};
-use executor::{new_kernel_task, Executor, KERNEL_EXECUTOR, PID2PC};
+use executor::{new_kernel_task, Executor, PID2PC};
 use spinlock::SpinNoIrq;
 use taskctx::{SchedPolicy, SchedStatus, TrapFrame};
 
@@ -169,22 +169,27 @@ async fn spawn_service(request: DelegatedTrap) {
         let target = unsafe { &*(request.task as *const taskctx::Task) };
         target.get_process_id() as usize
     };
-    let executor = target_executor(target_pid).await;
+    // 选择请求所需的地址空间，不从 pid 反推被中断任务的类别（尤其是 K）。
+    let executor = if target_pid == 0 {
+        None
+    } else {
+        Some(target_executor(target_pid).await)
+    };
     // 子服务任务在完成发布前保持目标 Executor/地址空间存活。
     let keepalive = executor.clone();
-    let future = Box::pin(async move {
+    let future = async move {
         let _keepalive = keepalive;
         run_request(request).await;
-        // 子服务任务处理完本条请求后退出；原任务已由 complete_trap/现场写回
-        // 发布，由调度器恢复。这里同时清理 new_ktask 登记在目标 Executor 中的
-        // signal_modules 项，退出动作本身交给调度器 API。
+        // 有目标的请求已完成现场写回和发布；按子服务自己的类别收尾。
         executor::exit(0).await;
         unreachable!("trap service task exit returned")
-    });
+    };
 
-    let task = executor
-        .new_ktask(format!("trap-service {target_pid}"), future)
-        .await;
+    let name = format!("trap-service {target_pid}");
+    let task = match executor {
+        Some(executor) => executor.new_ktask(name, Box::pin(future)).await,
+        None => new_kernel_task(|| future, name),
+    };
     assert!(
         !task.have_stack_ctx(),
         "trap service task must start as Coroutine"
@@ -193,8 +198,6 @@ async fn spawn_service(request: DelegatedTrap) {
         policy: SchedPolicy::SCHED_FIFO,
         priority: 1,
     });
-    // new_ktask 继承 Executor 的 pid；这里按本请求的目标 pid 再显式设置一次。
-    task.set_process_id(target_pid as u64);
 
     // 新增任务尚未发布；把一份引用交给调度器，局部 Arc 随后释放。
     let scheduler_ref = Arc::into_raw(Arc::clone(&task)) as *const ();
@@ -205,9 +208,6 @@ async fn spawn_service(request: DelegatedTrap) {
 }
 
 async fn target_executor(pid: usize) -> Arc<Executor> {
-    if pid == 0 {
-        return KERNEL_EXECUTOR.clone();
-    }
     let pid2pc = PID2PC.lock().await;
     pid2pc
         .get(&(pid as u64))

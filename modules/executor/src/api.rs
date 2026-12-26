@@ -8,6 +8,7 @@ use axsignal::signal_no::SignalNo;
 use core::{future::Future, ops::Deref, pin::Pin};
 use spinlock::SpinNoIrq;
 pub use task_api::*;
+use taskctx::TaskKind;
 
 // Initializes the executor (for the primary CPU).
 pub fn init(utrap_handler: fn() -> Pin<Box<dyn Future<Output = isize> + 'static>>) {
@@ -65,8 +66,7 @@ pub async fn current_executor() -> Arc<Executor> {
 /// 任务固定 pid 0、内核地址空间，不登记 `signal_modules`/`TID2TASK`，创建后为
 /// `Ready` 但不入调度器队列。调用方在完成必要的登记或初始化后负责首次
 /// `push_task`/`push_task_into_process`；需要创建后立即发布的纯内核任务使用
-/// [`spawn`]/[`spawn_raw`]。纯内核任务通过 Future 返回或调度器 `exit_current`
-/// 结束，不能调用 [`exit`]（它要求进程内的 `signal_modules` 登记）。
+/// [`spawn`]/[`spawn_raw`]。纯内核任务可通过 Future 返回或 [`exit`] 结束。
 pub fn new_kernel_task<F, T>(f: F, name: String) -> TaskRef
 where
     F: FnOnce() -> T,
@@ -102,8 +102,7 @@ where
 /// Returns the task reference.
 ///
 /// 这是纯内核任务：固定 pid 0、内核地址空间，且不登记 `signal_modules`/`TID2TASK`。
-/// 创建后立即发布；任务结束时由 Future 返回或调度器 `exit_current` 完成，不能调用
-/// [`exit`]；需要运行在目标用户进程地址空间、并登记进程内信息的任务使用
+/// 创建后立即发布；通过 Future 返回或 [`exit`] 结束。需要运行在目标用户进程地址空间、并登记进程内信息的任务使用
 /// [`Executor::new_ktask`]。
 pub fn spawn_raw<F, T>(f: F, name: String) -> TaskRef
 where
@@ -122,23 +121,41 @@ where
     task
 }
 
+/// 按构造时的成员身份清理，最终由调度器完成状态迁移和退出发布。
+pub async fn exit(exit_code: isize) {
+    let curr = current_task();
+    let curr_id = curr.id().as_u64();
+    info!(
+        "exit task id {} {:?} with code _{}_",
+        curr_id, curr.kind(), exit_code
+    );
+    match curr.kind() {
+        TaskKind::KernelOnly => {}
+        TaskKind::ProcessKernel => {
+            let executor = current_executor().await;
+            unregister_member(&executor, curr_id).await;
+        }
+        TaskKind::UserThread => exit_user_thread(&curr, exit_code).await,
+    }
+    curr.set_exit_code(exit_code);
+    exit_current().await;
+    unreachable!("scheduler exit returned");
+}
+
+async fn unregister_member(executor: &Executor, id: u64) {
+    executor.signal_modules.lock().await.remove(&id);
+}
+
 // 这里直接将进程从 PID2PC 中删除会导致问题
 // 因为当两个核并行时，这里的还没有回到调度函数，
 // 其它核上运行的父进程 wait 到这个任务后，将会把进程释放掉，页表也会失效
 // 这个核此时才回到调度函数，就会产生页错误
 // 1. 把删除的操作放到 wait_pid 那里进行，同样会导致这个问题，因为没有保证在这个核上运行的任务已经回到了调度函数
 // 2. 在这里更换页表，并且关闭中断，若产生中断，则下一次恢复执行时，会继续使用原来的页表
-/// 结束当前与 Executor 进程关联的任务：先清理进程/线程记录，再通过调度器退出。
-///
-/// 当前任务必须在该 Executor 的 `signal_modules` 中有登记，因此适用于用户线程和
-/// [`Executor::new_ktask`] 创建的任务；[`spawn`]/[`spawn_raw`] 的纯内核任务没有
-/// 该登记，不能调用本函数。最终的状态迁移由调度器完成，OS 不再直接写 `Exited`。
-pub async fn exit(exit_code: isize) {
-    let curr = current_task();
+async fn exit_user_thread(curr: &CurrentTask, exit_code: isize) {
     let curr_id = curr.id().as_u64();
 
     let current_executor = current_executor().await;
-    info!("exit task id {} with code _{}_", curr_id, exit_code);
 
     let exit_signal = current_executor
         .signal_modules
@@ -240,17 +257,9 @@ pub async fn exit(exit_code: isize) {
                 break;
             }
         }
-        // 从进程中删除当前线程
-        current_executor
-            .signal_modules
-            .lock()
-            .await
-            .remove(&curr_id);
+        drop(tasks);
+        unregister_member(&current_executor, curr_id).await;
     }
-    curr.set_exit_code(exit_code);
-    // 清理完成后由调度器完成状态迁移与退出发布；OS 不直接写 Exited。
-    exit_current().await;
-    unreachable!("scheduler exit returned");
 }
 
 /// Spawns a new task with the default parameters.
