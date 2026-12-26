@@ -90,7 +90,7 @@ applies_to:
 | [A3：trap 入口、K 与 handler](../../design/os-adaptation/a3-trap-k-handler.md) | trap 分类、K、handler、子服务任务 | decided（2026-12-22 组评审通过；Q-012 已关闭；C7 接口已核对） |
 | [A4：idle](../../design/os-adaptation/a4-idle.md) | idle 创建/登记/选择/中断 | decided（2026-12-22 组评审通过；Q-008 已关闭） |
 | [A7：测试与构建](../../design/os-adaptation/a7-test-build.md) | 测试分层、构建入口与验收边界 | decided（先覆盖内核） |
-| [A8：原调度 API 与退出收口](../../design/os-adaptation/a8-sched-api-integration.md) | 原调度 API 的调度器接入、`executor::exit`、服务任务收尾 | decided（O1b-1/O1b-2 已实现，Q-018 已决定；O1b-3 待实现，Q-016 未决） |
+| [A8：原调度 API 与退出收口](../../design/os-adaptation/a8-sched-api-integration.md) | 原调度 API 的调度器接入、`executor::exit`、服务任务收尾 | decided（O1b-1 至 O1b-3 已实现，O1b-4 部分回归，Q-016 未决） |
 | [问题台账](../../questions.md) | 未决/有倾向的问题 | — |
 | [OS 契约](../../../../vsched2/doc/analysis/scheduler-refactor/os-contract.md) | vsched2 侧的接口/ABI 义务（唯一来源） | draft |
 | [async-os 现状分析](../../analysis/os-adaptation/current-state.md) | 旧实现与接入点（基线 `b3bd9c2`） | draft |
@@ -109,7 +109,7 @@ applies_to:
 | A5 | 用户态调度器、用户 vtable、`into_user`/`into_kernel` | `a5-user-scheduler-context.md` | 每进程一个用户 Scheduler；不替内核选进程 | A1、A2、A3 | 未开始 |
 | A6 | VVAR 接收队列、跨进程唤醒、进程生命周期 | `a6-receive-queue-ipc.md` | 布局/容量/失败语义/优先级/清理明确 | A1、A2、A5 | 未开始 |
 | A7 | 测试分层、构建入口、旧测试处置 | [测试与构建](../../design/os-adaptation/a7-test-build.md) | 每条设计有可执行验证；旧二进制有处置结论 | 构建随 A1，场景随各设计 | decided（2026-12-21 组评审通过；先覆盖内核） |
-| A8 | 原调度 API 接入、退出策略与子服务收尾 | [A8](../../design/os-adaptation/a8-sched-api-integration.md) | 现有绕过调度器的路径有处置；用户/内核退出语义分离 | A2、A3、A5 | decided（O1b-1/O1b-2 已实现，Q-018 已决定；O1b-3 待实现，Q-016 未决） |
+| A8 | 原调度 API 接入、退出策略与子服务收尾 | [A8](../../design/os-adaptation/a8-sched-api-integration.md) | 现有绕过调度器的路径有处置；用户/内核退出语义分离 | A2、A3、A5 | decided（O1b-1 至 O1b-3 已实现，O1b-4 部分回归，Q-016 未决） |
 
 ### 各项约束摘要
 
@@ -171,7 +171,7 @@ applies_to:
 |---|---|---|
 | O0 重新生成 vDSO 绑定 | A1 | vsched2 固定 commit；O0/O1 的 C6 记录使用 `4f71a0d6`，C7 `5cad8c6` 与 C8 `c3ac7fc` 均已重生成并编译；正式 S0 仍需接口 tag |
 | O1 Task/状态/action/IRQ | A2 | O0 |
-| O1b 原调度 API 与退出收口 | A8 | O1、O3；O1b-1/O1b-2 已实现，O1b-3（TaskKind/统一退出）待实现；用户退出语义依赖 O5 |
+| O1b 原调度 API 与退出收口 | A8 | O1、O3；O1b-1 至 O1b-3 已实现，O1b-4 部分回归；用户退出语义依赖 O5 |
 | O2 trap 入口与 per-CPU K | A3 | O0、O1 |
 | O3 handler/子服务任务 | A3 | O2 |
 | O4 idle 登记与选择 | A4 | O0、O1 |
@@ -240,7 +240,7 @@ applies_to:
 
 ## 当前状态
 
-- 当前所在：阶段 C（实施切片），内核任务组 O0/O1 的 B-API 生成与编译适配已完成；12/22 已将 B-API 切到 C8 `c3ac7fc`，在 1/4 核重新生成/编译 `coroutine_test`/`thread_test`。A1/A2/A3/A4/A7、B1–B4 和 O0/O1 的 [C0](kernel-task/c0-slices.md) 已通过评审；trap/idle 组的 B1–B4 已 `reviewed`，[C0](trap-idle/c0-slices.md) 已批准，Q-015 已关闭。C8 的 K 初始 `Coroutine` 检查已解除；C8 仍是 B-API（无 tag）。OS 初始化流已通过 `thread_exit` 进入 C8 调度器。C8-04/09/10 的 A2/A3/B/C 设计增量已确认；**O2/O3 已实现并完成 1/4 核编译，O4 尚未开始；内核任务 pid 已对齐为 0，`SMP=1/4` 的 `coroutine_test` 已通过（`SMP=1` 日志确认定时器 trap 委派），`thread_test` 仍受 C9 idle 阻塞，B-RUN 未整体通过**。A5/A6 本周只明确内核可见边界，完整用户运行时与 IPC 业务另排。本计划保持 `active`，下一步补多核 trap 证据，并在 C9 到达后验证线程等待。
+- 当前所在：阶段 C（实施切片），内核任务组 O0/O1 的 B-API 生成与编译适配已完成；12/22 已将 B-API 切到 C8 `c3ac7fc`，在 1/4 核重新生成/编译 `coroutine_test`/`thread_test`。A1/A2/A3/A4/A7、B1–B4 和 O0/O1 的 [C0](kernel-task/c0-slices.md) 已通过评审；trap/idle 组的 B1–B4 已 `reviewed`，[C0](trap-idle/c0-slices.md) 已批准，Q-015 已关闭。C8 的 K 初始 `Coroutine` 检查已解除；C8 仍是 B-API（无 tag）。OS 初始化流已通过 `thread_exit` 进入 C8 调度器。C8-04/09/10 的 A2/A3/B/C 设计增量已确认；**O2/O3 已实现并完成 1/4 核编译，O4 尚未开始；内核任务 pid 已对齐为 0，`SMP=1/4` 的 `coroutine_test` 已通过（`SMP=1` 日志确认定时器 trap 委派），`thread_test` 仍受 C9 idle 阻塞，B-RUN 未整体通过**。A5/A6 本周只明确内核可见边界，完整用户运行时与 IPC 业务另排。本计划保持 `active`。四核委派基线及 O1b-3 单/四核回归见 [B4](../../analysis/os-adaptation/trap-idle/b4-validation.md)；C9 到达后接入 O4 并验证线程等待。
 - O0/O1 已交付：`scripts/gen-vdso.sh`/`scripts/vdso-gen`、wrapper 依赖锁 seed 与只校验的 `vdso/build.rs`；C6 `4f71a0d6` 下生成并核对 53 个导出、8 个 vtable、43 个函数；C7 `5cad8c6` 为 55/8/45，C8 `c3ac7fc` 为 57/8/47，两个 Cargo 根的 helper 来源和 VVAR 页面数一致；`coroutine_test`/`thread_test` 在 1/4 核完成编译。**未执行运行验收**；初始化任务通过 `thread_exit` 进入调度器的路径已存在，但 `Task::thread_stack`/栈交接、handler 和最终 trap 路径仍待实现/验证，详见 [B4](../../analysis/os-adaptation/kernel-task/b4-validation.md)。
 - **开工决定（2026-12-20）**：用户批准固定 SHA 作为 B-API、按实施组放行 A/B/C；本周不验收用户来源 trap，最小用户入口由用户负责。K 未完成时本核不运行用户任务作为已知限制，下一轮才讨论影子任务迁移。
 - Q-001、Q-002、Q-008、Q-010 已由 vsched2 `884115f`–`bd6acc9` 的 Q-072/Q-075/Q-078/Q-074/Q-073 关闭；Q-004、Q-005、Q-006、Q-011、Q-012 已关闭。Q-012 选择 A3 可选方向 2：创建移出 handler，handler 只投递请求队列，专用内核服务任务创建子服务任务。A1/A2/A3/A4/A7 已按组转为 `decided`；A5/A6 未开始。

@@ -1,6 +1,7 @@
 ---
 status: decided
 applies_to:
+  - modules/taskctx/src/task.rs
   - modules/executor/src/api.rs
   - modules/executor/src/executor.rs
   - modules/trampoline/src/task_api.rs
@@ -14,7 +15,7 @@ applies_to:
 
 > 目标设计，不是现状。2026-12-23 用户要求核对“原调度 API（让出、阻塞、退出等）是否接入调度器 API”，并指出 `executor::exit` 未适配调度器退出。低层规则仍以 [A2](a2-task-state-action.md)、[A3](a3-trap-k-handler.md) 为准。
 >
-> **用户确认（2026-12-23）**：O3 处理完 trap 后退出的是子服务任务，原用户任务由 `complete_trap` 和现场写回恢复；`executor::exit` 作用于子服务任务是预期行为。纯内核任务不登记 `signal_modules`，并增加不自动发布的纯内核构造入口（Q-017，已实施）；退出接口是否能统一见 Q-018，尚未实施。
+> **用户确认（2026-12-23）**：O3 处理完 trap 后退出的是子服务任务，原用户任务由 `complete_trap` 和现场写回恢复。纯内核任务不登记 `signal_modules`（Q-017）；统一退出见 Q-018。
 >
 > **术语（2026-12-24）**：本文的“用户线程”指 async-os 中可返回用户态的内核级线程（带用户 trap 现场、可回到用户态的 kernel Task），不是 vsched2 用户调度器中的“用户任务”。
 >
@@ -23,9 +24,9 @@ applies_to:
 ## 结论
 
 - `task_api` 的让出、阻塞、睡眠、join 和线程退出大多已有调度器路径，符合 A2 I-05；缺口集中在进程/任务退出清理和遗留 `IS_ASYNC` 系统调用分支。
-- `executor::exit` 是“当前进程关联任务的退出策略 + 调度器退出”的组合，最后一步已改为 `exit_current`。O3 子服务在完成请求后调用它，清理自身 `signal_modules` 登记并退出。
+- `executor::exit` 按当前任务类别清理，再调用 `exit_current`。O3 子服务完成请求后调用它，只有进程内服务需要注销 `signal_modules`。
 - 纯内核任务新增 `executor::new_kernel_task`：pid=0、内核地址空间、不登记 `signal_modules`/`TID2TASK`、不自动发布。`executor::spawn` 是它的立即发布版本；handler 和派发任务已改用该入口。
-- Q-018 已决定采用显式 `TaskKind`（`KernelOnly`/`ProcessKernel`/`UserThread`）和统一 OS 退出入口；`task=None` 子服务改为 `KernelOnly`，实现尚未完成。
+- Q-018 已实施：`TaskKind` 区分 `KernelOnly`、`ProcessKernel` 和 `UserThread`。
 - 用户来源 trap 的 `exit` 系统调用需要退出 K 中保存的用户任务，而普通 trap 子服务退出只恢复用户任务；两者语义不同，仍由 A5/O5 处理。
 
 ## 代码审计（2026-12-23）
@@ -48,25 +49,25 @@ applies_to:
 | 进程登记 | 不登记 `signal_modules`/`TID2TASK` | 不登记 `signal_modules`/`TID2TASK` | 登记 `SignalModule`；不加入 `Executor.tasks`/`TID2TASK` |
 | 发布 | 立即 `push_task_into_current` | 不自动发布；调用方负责首次登记/发布 | 不自动发布；调用方负责首次登记/发布 |
 | 典型用途 | 创建后即可运行的纯内核任务 | 必须先准备/登记的纯内核任务：handler、派发任务、未来 idle | 需要目标用户 vspace 的进程内内核任务：trap 子服务、遗留 async syscall handler |
-| 退出接口 | Future 返回或调度器 `exit_current` | Future 返回或调度器 `exit_current` | 需要进程内清理时调用 `executor::exit`，最终仍由 `exit_current` 退出 |
+| 退出接口 | Future 返回或 `executor::exit` | Future 返回或 `executor::exit` | `executor::exit` 注销进程登记后调用 `exit_current` |
 
-`new_kernel_task_init` 只用于每 CPU 启动期初始任务（K、boot），不登记 `signal_modules`/`TID2TASK`、不自动发布、创建时已是 `Running`，不是普通内核任务构造器。`new_ktask_init` 已删除；所有纯内核构造入口集中在 `executor::api`。O3 子服务必须使用目标 `Executor::new_ktask`，不能改用纯内核构造器：它要按目标 vspace 解释系统调用/缺页。
+`new_kernel_task_init` 只用于每 CPU 启动期初始任务（K、boot），不登记 `signal_modules`/`TID2TASK`、不自动发布、创建时已是 `Running`。`new_ktask_init` 已删除。O3 需要用户 vspace 时必须使用目标 `Executor::new_ktask`，以便按目标地址空间解释系统调用/缺页。
 
 ## 纯内核任务登记现状
 
 Q-017 已实施：handler、派发任务改用 `executor::new_kernel_task`，不再登记 `signal_modules`。当前分类：
 
 - `executor::spawn`/`spawn_raw`：pure kernel main、`aos_api::spawn`；不登记。
-- `executor::new_kernel_task`：handler、派发任务；不登记。
+- `executor::new_kernel_task`：handler、派发任务、内核空间子服务；不登记。
 - `executor::new_kernel_task_init`：K、boot；不登记。
-- 目标 `Executor::new_ktask`：trap 子服务、遗留 async syscall handler；登记 `signal_modules`，不登记 `TID2TASK`。
+- 目标 `Executor::new_ktask`：用户空间 trap 子服务、遗留 async syscall handler；登记 `signal_modules`，不登记 `TID2TASK`。
 - 用户任务 `new_user`/clone：登记 `signal_modules` 和 `TID2TASK`。
 
 **没有内核任务进入 `TID2TASK`**。进程内 trap 服务在 A5/O5 前仍保留 `signal_modules` 兼容；不能把服务换成 `spawn`（丢失目标 vspace），也不能现在删除 `signal_modules`（系统调用信号查表和 `executor::exit` 会失败）。
 
 当前不使用的 `IS_ASYNC` 和 TAIC 系统调用路径仍调用 `new_ktask`：它们是进程内内核任务（需要目标 vspace 和现有进程登记），不是纯内核任务；保留到 A5/O5 删除或重做，本轮不迁移为纯内核构造。启动期任务已全部改用 `new_kernel_task_init`，没有纯内核任务再调用 `Executor::new_ktask`/`new_ktask_init`。
 
-按 Q-018 决定，`task=None` 的 trap 子服务将改用 `new_kernel_task`、不再登记 `signal_modules`（当前代码仍是旧行为）；目标进程的 trap 子服务继续使用目标 `Executor::new_ktask`，类别为 `ProcessKernel`。
+O3 根据请求所需的地址空间选择新服务的构造器。`task=None` 和有现场但目标为内核空间的请求均使用 `new_kernel_task`；后者仍需写回现场并调用 `complete_trap`。目标为用户空间时使用目标 `Executor::new_ktask`。这不改变被中断任务的类别。
 
 ## 任务类别与统一退出
 
@@ -94,13 +95,13 @@ K 是影子特例，不作为三类的正常任务处理；K 不退出。handler
 - OS 只保留一个任务退出入口（`executor::exit`），按类别分派：`KernelOnly` 跳过进程清理；`ProcessKernel` 与 `UserThread` 共享进程成员清理；用户线程特有动作仅对 `UserThread`。最后统一调用 `exit_current`。
 - `ProcessKernel` 与 `UserThread` 都必须被进程生命周期管理；目标进程退出时的在途服务收尾仍受 [Q-016](../../questions.md) 约束。
 
-当前 `TaskInner` 尚无显式类别，退出策略只能依赖表项存在和 legacy 现场等过渡判据；该模型和 `task=None` 子服务改纯内核构造尚未实现，归 A8-O1b-3。`pid` 仍只用于地址空间选择。
+`TaskInner::new`、`new_process_kernel`、`new_user` 分别设置三类身份，通过 `kind()` 只读访问。进程内服务和非 leader 用户线程通过 `unregister_member` 注销信号记录；leader 仍按原进程销毁流程整表清理。
 
 ## 约束与风险
 
 1. **策略与原语分离**：OS 清理与用户进程策略在 `executor::exit` 内，最终退出交给 `exit_current`；OS 不直接写状态/action（A2 I-05）。
-2. **构造器与退出接口配套**：纯内核任务无 `signal_modules`，目前只能通过 Future 返回/`exit_current` 退出，调用 `executor::exit` 会 panic；进程内 `new_ktask` 任务需要清理时调用 `executor::exit`。Q-018 已决定改为按 `TaskKind` 的统一退出，尚未实现。
-3. **目标进程并发销毁**：子服务持有目标 `Executor` Arc，但 `executor::exit` 仍从 `PID2PC` 查找并读取 `signal_modules`；leader 先删除/清空时在途服务收尾会失败，见 [Q-016](../../questions.md)。
+2. **构造器与退出接口配套**：纯内核任务调用 `executor::exit` 不查进程表；进程内服务不能仅靠 Future 返回注销信号记录。
+3. **目标进程并发销毁**：进程内服务持有目标 `Executor` Arc，注销不要求信号记录仍在，但退出仍从 `PID2PC` 查找；leader 先删除该项时仍会失败，见 [Q-016](../../questions.md)。
 4. **用户 `exit` 系统调用**：在 O3 委托模型中运行在子服务任务内；普通 trap 后服务退出是正确的，但 `exit` 系统调用应同时结束原用户任务。这需要 A5/O5 的目标任务身份设计。
 
 ## 建议实施拆分
@@ -108,7 +109,7 @@ K 是影子特例，不作为三类的正常任务处理；K 不退出。handler
 - **A8-B1/B2/B3**：补齐调用点、退出协议和接口影响；B 文档应给出 `signal_modules`、`TID2TASK`、`Executor.tasks` 三项登记与退出的对应表。
 - **A8-O1b-1（进程内服务收尾）**：已实现。`executor::exit` 使用调度器退出；trap 子服务完成请求后调用它。
 - **A8-O1b-2（纯内核构造统一）**：已实现。新增 `executor::new_kernel_task` 和 `executor::new_kernel_task_init`；handler/派发任务、K、boot 改用它；旧 `Executor::new_ktask_init` 删除；初始化不再通过 `block_on` 调用异步 `new_ktask`。
-- **A8-O1b-3（TaskKind 与退出接口统一）**：设计已决定，待实现：给 `TaskInner` 增任务类别；`task=None` 子服务改用纯内核构造；`executor::exit` 按类别分派并按需清理 `signal_modules`/`TID2TASK`，纯内核任务不再因缺少 `signal_modules` 被排除。
+- **A8-O1b-3（TaskKind 与退出接口统一）**：已实现，见上文及 [B4 验证](../../analysis/os-adaptation/trap-idle/b4-validation.md)。
 - **A8-O1b-4（回归）**：单/四核编译、重复服务收尾、handler/派发任务运行、退出/join/等待场景；C9 idle 未到时明确标出阻塞。
 
 ## 未决问题

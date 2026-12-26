@@ -134,10 +134,15 @@ SMP=4 VSCHED2_DIR=target/vdso-inputs/vsched2 make build A=apps/thread_test
 
 2026-12-23 随后按 Q-017 统一纯内核任务登记：新增 `executor::new_kernel_task`（pid=0、内核地址空间、不登记 `signal_modules`/`TID2TASK`、不自动发布）和 `executor::new_kernel_task_init`（启动期使用内核页表 token、初始 `Running`）；handler 和 trap 派发任务改写前者，K 和 boot 改写后者；`Executor::new_ktask_init` 删除，原来初始化期的 `block_on` 辅助也删除。旧 `IS_ASYNC`、TAIC 路径仍是进程内内核任务，保留 `new_ktask` 到 A5/O5 处理；O3 子服务继续使用目标 `Executor::new_ktask`。`SMP=1`、`SMP=4` 的 `coroutine_test` 均构建并运行到 `test passed!`；`thread_test` 仍受 C9 idle 阻塞。退出接口统一问题见 [Q-018](../../../questions.md)，其决定记录在 [A8 的任务类别与统一退出](../../../design/os-adaptation/a8-sched-api-integration.md#任务类别与统一退出)。
 
+### 2026-12-24：四核委派基线与 A8-O1b-3 回归
+
+- 修改前（`d22fac5`）：四核 `LOG=info` 仍在 fast/slow 入口报 `R_RISCV_JAL out of range`。改用默认日志构建 `coroutine_test`，QEMU 加 `-d exec,int -D target/a8-pre.trace`，以同次 ELF 的 `rust-nm -nC` 对照。hart 0–3 均有 `s_timer`；派发 Future（`ffffffc080284a88`）、子服务 Future（`ffffffc08028554c`）和 `executor::exit`（`ffffffc080235f9e`）反复执行，最终 `test passed!`。这是委派路径证据，不是逐请求完成计数。
+- 修改后：`SMP=1/4` 分别执行 `VSCHED2_DIR=target/vdso-inputs/vsched2 make run A=apps/coroutine_test`，均 `test passed!`、退出码 0。单核另加 `LOG=info` 也通过，任务 6、107、108、109 等以 `KernelOnly` 调用统一退出。未直接覆盖 `task=None` 外部中断、进程内服务或用户线程退出。
+- 两种核数的 `make build A=apps/thread_test` 均通过；C8 未提供 C9 idle，本次未重跑线程等待，B-RUN 尚未整体验收。
+
 已知未处理项：
 
-- 在途子服务与原进程并发销毁时，`executor::exit` 仍通过 `current_executor()` 查 `PID2PC`，并要求 `signal_modules` 中仍有本任务项；原进程先删除 `PID2PC` 或清空 `signal_modules` 时，服务收尾会失败。当前未验收用户来源 trap，该生命周期问题已登记为 [Q-016](../../../questions.md)，详细分析在 [A8](../../../design/os-adaptation/a8-sched-api-integration.md#约束与风险)。
-- 纯内核任务（spawn/main、handler、派发任务、K/boot）现在都不登记 `signal_modules`/`TID2TASK`；进程内 trap 子服务仍由目标 `Executor::new_ktask` 登记 `signal_modules`。Q-018 已决定用 `TaskKind`/进程成员标记统一退出，`task=None` 子服务改纯内核构造；实现仍待 A8-O1b-3。
+- 进程内服务注销时不再解包信号记录，但仍通过 `current_executor()` 查 `PID2PC`；原进程先删除该项时仍会失败，见 [Q-016](../../../questions.md)。
 - 用户来源 trap 的 `exit` 系统调用应退出 K 中保存的用户任务，而普通 trap 子服务退出只恢复用户任务；两者语义不同，以及遗留 `IS_ASYNC` 分支，均留待 A5/O5。
 - 外部中断的 PLIC ack 仍是平台 TODO；当前只有定时器路径在 `slow_path_entry` 的 `set_oneshot_timer(u64::MAX)` 中完成入口前清源，外部中断接入时必须遵守同一顺序。
 
