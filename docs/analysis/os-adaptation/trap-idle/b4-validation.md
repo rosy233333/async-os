@@ -140,6 +140,13 @@ SMP=4 VSCHED2_DIR=target/vdso-inputs/vsched2 make build A=apps/thread_test
 - 修改后：`SMP=1/4` 分别执行 `VSCHED2_DIR=target/vdso-inputs/vsched2 make run A=apps/coroutine_test`，均 `test passed!`、退出码 0。单核另加 `LOG=info` 也通过，任务 6、107、108、109 等以 `KernelOnly` 调用统一退出。未直接覆盖 `task=None` 外部中断、进程内服务或用户线程退出。
 - 两种核数的 `make build A=apps/thread_test` 均通过；C8 未提供 C9 idle，本次未重跑线程等待，B-RUN 尚未整体验收。
 
+### 2026-12-26：主线 6023746 四核栈回收复测
+
+OS `a181559` 已用 `tail` 修复入口跳转范围。当前固定同级 `../vsched2` 的 PR #19 合并版本（含 C9、C10），上方 C8 命令仅供历史对照。执行 `SMP=4 VSCHED2_DIR=../vsched2 make build A=apps/coroutine_test LOG=info`，生成日志确认 `SMP=4 CPU_NUM=4 log=1`、匹配固定 SHA、从同级目录编译。链接通过，同一镜像在四核 QEMU 下串行运行三次（每次限时 20 秒）。
+
+- 三次均输出 `test passed!` 且退出码为 0，但三次均有其他核 panic，均不通过。第 1、2 次明确出现 `unreaped active stack`（`src/stack/handler.rs:162`）；第 3 次明确出现 `idle must be registered before scheduling`（`src/idle.rs:65`）。第 1 次另有串口交错，未按残缺文本归因。
+- 新增的 `reap_stacks()` 位于 idle 循环；`run_coroutine` 的 `poll` 返回后仍未直接回收。Trap 恢复到在途 `poll` 后连续选中带栈任务是待验证假设，未采集逐核栈移交序列。O4 仍需登记每核 idle，不能将缺少登记与栈断言视为同一原因。
+
 已知未处理项：
 
 - 进程内服务注销时不再解包信号记录，但仍通过 `current_executor()` 查 `PID2PC`；原进程先删除该项时仍会失败，见 [Q-016](../../../questions.md)。

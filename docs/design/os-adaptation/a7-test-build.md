@@ -16,6 +16,8 @@ status: decided
 
 **C8 B-API 重生成记录（12/22）**：B-API 切至 C8 `c3ac7fc` 后重新生成，符号/vtable/helper/VVAR 核对和 `CPU_NUM=1/4` 的 `coroutine_test`/`thread_test` 编译通过；`Stack` 新增 `alloc_user`、`Context` 删除 `into_user_context`，新增 `raw_uschedule`/`resume_current_thread`。C8 无接口 tag；OS 初始化任务通过 `thread_exit` 进入调度器，T02 调用样例、T03 运行部分、T04 与 B-RUN 仍未执行，详见 [B4](../../analysis/os-adaptation/kernel-task/b4-validation.md)。
 
+**当前基线（12/26）**：`scripts/vdso-pins.env` 固定主线 PR #19 合并 `6023746`（含 C9 idle 和 C10 生命周期改动）。直接使用默认同级目录 `../vsched2`，也可显式传 `VSCHED2_DIR=../vsched2`；不要沿用历史命令中的 `target/vdso-inputs/vsched2`。构建前核对同级检出 HEAD 与固定 SHA 一致。四核 `LOG=info` 已重新生成并链接，但运行未通过，见 [trap/idle B4](../../analysis/os-adaptation/trap-idle/b4-validation.md)。
+
 ## 模型与规则
 
 - **I-01**：每次按[三类基线](../../plans/0001-scheduler-adaptation/sync-protocol.md#三类基线)记录版本、配置、命令、完成标志、超时、结果和首个失败点。结果分通过、失败、未跑；未跑注明前置条件。
